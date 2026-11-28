@@ -1,0 +1,205 @@
+use std::path::Path;
+
+use alloy::primitives::Address;
+use anyhow::{Context, Result, ensure};
+use serde::Deserialize;
+use supply_core::domain::{ExcludedSources, Source};
+
+use super::environment::Environment;
+use crate::adapter::inbound::admin::AdminConfig;
+use crate::adapter::inbound::http::ServerConfig;
+use crate::adapter::inbound::worker::WorkerConfig;
+use crate::adapter::outbound::blockchain::BlockchainConfig;
+
+/// The whole configuration, as loaded from the TOML layers.
+///
+/// Each adapter owns its own configuration type. The root configuration only
+/// combines them with the application-wide settings, so that `bootstrap` can
+/// hand each adapter its part.
+#[derive(Deserialize, Debug)]
+pub struct Config {
+    /// The address of the token whose supply is reported.
+    pub token: Address,
+
+    /// Seconds the servers and the worker get to stop after a shutdown signal,
+    /// before the process exits anyway. Keep it below the orchestrator's grace
+    /// period, such as Kubernetes' `terminationGracePeriodSeconds`.
+    pub shutdown_timeout: u64,
+
+    /// HTTP server configuration.
+    pub server: ServerConfig,
+
+    /// Refresh worker configuration.
+    pub worker: WorkerConfig,
+
+    /// Admin listener configuration, for `/metrics`.
+    pub admin: AdminConfig,
+
+    /// Blockchain connection configuration.
+    pub blockchain: BlockchainConfig,
+
+    /// The sources to exclude from circulating supply.
+    pub excluded_sources: Vec<SourceConfig>,
+}
+
+/// An excluded source as written in the configuration file.
+///
+/// The configuration layer owns this type and maps it into the domain
+/// [`Source`], so the domain does not depend on `serde`.
+#[derive(Deserialize, Debug, Clone)]
+pub struct SourceConfig {
+    /// The name of the source, used in logs.
+    pub name: String,
+
+    /// The address whose balance is excluded.
+    pub address: Address,
+}
+
+impl From<SourceConfig> for Source {
+    fn from(config: SourceConfig) -> Self {
+        Self::new(config.name, config.address)
+    }
+}
+
+impl Config {
+    /// Loads application configuration for `environment`.
+    ///
+    /// The layers below are merged in order, each overriding the ones before:
+    ///
+    /// 1. `configuration/base.toml`, the shared settings.
+    /// 2. `configuration/[environment].toml`, what differs per environment.
+    /// 3. Environment variables with prefix `APP_`, using `__` to separate
+    ///    nested keys (for example `APP_SERVER__PORT`).
+    ///
+    /// Paths are relative to the current directory.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the current directory cannot be determined, either
+    /// file cannot be read, or the configuration does not match [`Config`] or
+    /// fails [`Config::validate`].
+    pub fn load(environment: Environment) -> Result<Self> {
+        let directory = std::env::current_dir()
+            .context("Failed to determine the current directory")?
+            .join("configuration");
+
+        Self::load_from(&directory, environment)
+    }
+
+    /// Loads configuration for `environment` from the TOML files in
+    /// `directory`, layered as described in [`Config::load`].
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Config::load`].
+    pub fn load_from(directory: &Path, environment: Environment) -> Result<Self> {
+        let base = directory.join("base.toml");
+        let overrides = directory.join(format!("{}.toml", environment.as_str()));
+
+        let settings = config::Config::builder()
+            .add_source(config::File::from(base.clone()))
+            .add_source(config::File::from(overrides.clone()))
+            .add_source(
+                config::Environment::with_prefix("APP")
+                    .prefix_separator("_")
+                    .separator("__"),
+            )
+            .build()
+            .with_context(|| {
+                format!(
+                    "Failed to read {} and {}",
+                    base.display(),
+                    overrides.display()
+                )
+            })?;
+
+        let config = settings
+            .try_deserialize::<Self>()
+            .context("Failed to parse the configuration")?;
+
+        config.validate()?;
+
+        Ok(config)
+    }
+
+    /// Checks the settings that would otherwise fail later, or silently.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the refresh interval or the staleness limit is zero,
+    /// or if an excluded address is listed more than once.
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.shutdown_timeout > 0,
+            "shutdown_timeout must be greater than zero"
+        );
+        ensure!(
+            self.worker.update_interval > 0,
+            "worker.update_interval must be greater than zero"
+        );
+        ensure!(
+            self.server.stale_after > 0,
+            "server.stale_after must be greater than zero"
+        );
+
+        self.excluded_sources()?;
+
+        Ok(())
+    }
+
+    /// Returns the excluded sources as the domain type.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if an excluded address is listed more than once.
+    pub fn excluded_sources(&self) -> Result<ExcludedSources> {
+        let sources = self
+            .excluded_sources
+            .iter()
+            .cloned()
+            .map(Source::from)
+            .collect();
+
+        ExcludedSources::new(sources).context("Invalid excluded_sources")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    /// Loads the repository's own configuration for `environment`.
+    fn load(environment: Environment) -> Result<Config> {
+        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../configuration");
+        Config::load_from(&directory, environment)
+    }
+
+    #[test]
+    fn every_environment_loads_and_validates() {
+        for environment in [
+            Environment::Local,
+            Environment::Staging,
+            Environment::Production,
+        ] {
+            let config =
+                load(environment).unwrap_or_else(|e| panic!("{}: {e:#}", environment.as_str()));
+
+            assert_eq!(config.excluded_sources.len(), 1, "{}", environment.as_str());
+        }
+    }
+
+    #[test]
+    fn an_environment_file_overrides_the_base() {
+        let local = load(Environment::Local).unwrap();
+        let production = load(Environment::Production).unwrap();
+
+        assert_eq!(local.worker.update_interval, 60);
+        assert_eq!(production.worker.update_interval, 1200);
+        assert_eq!(
+            local.server.port, production.server.port,
+            "inherited from base"
+        );
+    }
+}

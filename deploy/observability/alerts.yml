@@ -1,0 +1,29 @@
+groups:
+  - name: coingecko-supply
+    rules:
+      # The served supply is older than the default server.stale_after.
+      - alert: SupplyStale
+        expr: time() - supply_last_success_timestamp_seconds > 3600
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: The supply has not refreshed for over an hour.
+
+      # Refreshes are failing, even if an older value is still being served.
+      - alert: SupplyRefreshFailing
+        expr: sum(rate(supply_refresh_total{outcome="failure"}[30m])) > 0
+        for: 30m
+        labels:
+          severity: warn
+        annotations:
+          summary: Supply refreshes have been failing for 30 minutes.
+
+      # Prometheus cannot scrape the service at all.
+      - alert: SupplyServiceDown
+        expr: up{job="coingecko-supply"} == 0
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: The supply service is not responding to scrapes.

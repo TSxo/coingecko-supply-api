@@ -1,0 +1,21 @@
+# Only the crates, manifests, and configuration go into the build.
+.git
+.github
+target
+deploy
+contracts
+**/tests
+compose.yaml
+*.md
+docs
+LICENSE
+justfile
+flake.nix
+flake.lock
+clippy.toml
+rustfmt.toml
+.editorconfig
+
+# The image's Rust is set by RUST_VERSION in the Dockerfile. With this file in
+# the build context, rustup would also install its developer components.
+rust-toolchain.toml

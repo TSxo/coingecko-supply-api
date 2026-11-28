@@ -1,25 +1,98 @@
-name: Build & Test
+name: CI
 
 on:
   push:
-    branches: [ "main" ]
-
+    branches: [main]
   pull_request:
-    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request cancels the older run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
+  FOUNDRY_VERSION: v1.10.0
+
+# Every step runs inside the Nix dev shell, so CI uses the same pinned tools as
+# `nix develop` locally.
+defaults:
+  run:
+    shell: nix develop --command bash -euo pipefail {0}
 
 jobs:
-  build_and_test:
-
-    runs-on: ubuntu-latest
-
+  check:
+    name: Format, lint, test, and docs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
-    - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v32.0.0
+      - uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - uses: foundry-rs/foundry-toolchain@v1.9.2
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
 
-    - name: Build
-      run: cargo build --verbose
+      - run: just qc
 
-    - name: Run tests
-      run: cargo test --verbose
+  contracts:
+    name: Contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: cachix/install-nix-action@v32.0.0
+      - uses: foundry-rs/foundry-toolchain@v1.9.2
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+
+      - run: just contracts
+        env:
+          FOUNDRY_PROFILE: ci
+      - run: just fixtures-check
+
+  # Runs the whole Compose stack, observability included, with the image built
+  # from this commit, then checks the API serves the Anvil token's exact supply.
+  # Building the image also covers the Dockerfile, and Prometheus and Grafana
+  # starting cleanly covers their configs and the alert rules.
+  e2e:
+    name: Compose end to end
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v32.0.0
+      - uses: docker/setup-buildx-action@v4.4.1
+
+      - name: Build the image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          load: true
+          tags: coingecko-supply:local
+          cache-from: type=gha,scope=e2e
+          cache-to: type=gha,scope=e2e,mode=max
+
+      - run: just compose-check
+      - run: docker compose --profile observability up --detach --wait --no-build
+      - run: just smoke
+      - if: failure()
+        run: docker compose --profile observability logs

@@ -1,0 +1,199 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "CoinGecko Supply API",
+    "description": "An ERC-20 token's total and circulating supply, in the format CoinGecko asks for.",
+    "license": {
+      "name": "MIT"
+    },
+    "version": "0.4.0"
+  },
+  "paths": {
+    "/livez": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Liveness",
+        "operationId": "livez",
+        "responses": {
+          "200": {
+            "description": "The process is serving requests"
+          }
+        }
+      }
+    },
+    "/readyz": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Readiness",
+        "description": "Returns `200 OK`, with an empty body, when a supply has been recorded and is\nyounger than `stale_after`. Otherwise it returns `503 Service Unavailable`:\nbefore the first successful refresh, when refreshes have been failing for\nlonger than `stale_after`, or when the supply cannot be read.",
+        "operationId": "readyz",
+        "responses": {
+          "200": {
+            "description": "A supply has been recorded and is fresh"
+          },
+          "503": {
+            "description": "No supply yet, the supply is stale, or it cannot be read"
+          }
+        }
+      }
+    },
+    "/v1/circulating": {
+      "get": {
+        "tags": [
+          "supply"
+        ],
+        "summary": "The current circulating supply",
+        "description": "Responds `503 Service Unavailable` until the first refresh has succeeded.\nAfter that it serves the last good value, even if later refreshes fail;\n`/readyz` reports when that value is stale.\n\n# Errors\n\nReturns an [`ApiError`] when no supply is available or it cannot be read\nor formatted; the error becomes a JSON response with its status code.",
+        "operationId": "circulating_supply",
+        "responses": {
+          "200": {
+            "description": "The circulating supply, in whole tokens with every decimal place",
+            "headers": {
+              "cache-control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "public, max-age=60"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The request ID"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplyResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The supply could not be read or formatted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No supply has been recorded yet, or the server is busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/total": {
+      "get": {
+        "tags": [
+          "supply"
+        ],
+        "summary": "The current total supply",
+        "description": "Responds `503 Service Unavailable` until the first refresh has succeeded.\nAfter that it serves the last good value, even if later refreshes fail;\n`/readyz` reports when that value is stale.\n\n# Errors\n\nReturns an [`ApiError`] when no supply is available or it cannot be read\nor formatted; the error becomes a JSON response with its status code.",
+        "operationId": "total_supply",
+        "responses": {
+          "200": {
+            "description": "The total supply, in whole tokens with every decimal place",
+            "headers": {
+              "cache-control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "public, max-age=60"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The request ID"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplyResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The supply could not be read or formatted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No supply has been recorded yet, or the server is busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ErrorBody": {
+        "type": "object",
+        "description": "The JSON body of every error response: `{\"error\": \"<message>\"}`.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "A short message that is safe to show to callers.",
+            "example": "token supply is not available yet"
+          }
+        }
+      },
+      "SupplyResponse": {
+        "type": "object",
+        "description": "The JSON body of the supply endpoints: `{\"result\": \"<amount>\"}`.\n\nCoinGecko asks for a JSON endpoint with decimals included. The amount is\nformatted from base units with every one of the token's decimal places, so\nno precision is lost, for example `\"1000.000000000000000000\"`.",
+        "required": [
+          "result"
+        ],
+        "properties": {
+          "result": {
+            "type": "string",
+            "description": "The amount in whole tokens, with every decimal place of the token.",
+            "example": "1500000000.000000000000000000"
+          }
+        }
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "supply",
+      "description": "Token supply, for CoinGecko"
+    },
+    {
+      "name": "health",
+      "description": "Probes for orchestrators"
+    }
+  ]
+}

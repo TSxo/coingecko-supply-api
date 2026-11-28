@@ -1,0 +1,56 @@
+# Dependabot version updates: check each ecosystem monthly, grouping eligible
+# updates into a single pull request per ecosystem, with a 14-day cooldown.
+#
+# Not covered here, and bumped by hand instead:
+# - The Rust toolchain: rust-toolchain.toml, the hash in flake.nix, and
+#   RUST_VERSION in the Dockerfile must change together.
+# - The Dockerfile's base images, which are set from RUST_VERSION or an
+#   unversioned distroless tag.
+# - The image versions in compose.yaml.
+# - The Solidity libraries in contracts/lib. Update them to tags with
+#   `forge update`.
+version: 2
+updates:
+  # Rust crates, in Cargo.toml and Cargo.lock.
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 14
+    groups:
+      cargo:
+        patterns: ["*"]
+
+  # Action versions in .github/workflows.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 14
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  # The observability images in compose.yaml.
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 14
+    groups:
+      docker-compose:
+        patterns: ["*"]
+
+  # The nixpkgs and fenix inputs in flake.lock.
+  - package-ecosystem: nix
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 14
+    groups:
+      nix:
+        patterns: ["*"]
