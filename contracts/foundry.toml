@@ -1,0 +1,32 @@
+# The test contracts for the supply API: the token and sink that every local
+# run, Compose, and the Anvil integration tests read.
+
+[profile.default]
+src = "src"
+test = "test"
+script = "script"
+out = "out"
+libs = ["lib"]
+
+remappings = [
+    "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+    "forge-std/=lib/forge-std/src/",
+]
+# Use only the remappings above, so libraries nested in lib/ cannot change the
+# build, or the metadata hash at the end of the bytecode.
+auto_detect_remappings = false
+
+solc_version = "0.8.39"
+evm_version = "osaka"
+optimizer = true
+optimizer_runs = 200
+
+[profile.ci.fuzz]
+runs = 4096
+
+[fmt]
+bracket_spacing = true
+line_length = 120
+
+[lint]
+lint_on_build = false

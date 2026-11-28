@@ -1,247 +1,135 @@
-# CoinGecko Supply Service
+# CoinGecko Supply API
 
-[![Build & Test](https://github.com/TSxo/coingecko-supply-api/actions/workflows/ci.yaml/badge.svg)](https://github.com/TSxo/coingecko-supply-api/actions/workflows/ci.yaml)
+[![CI](https://github.com/TSxo/coingecko-supply-api/actions/workflows/ci.yaml/badge.svg)](https://github.com/TSxo/coingecko-supply-api/actions/workflows/ci.yaml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](https://opensource.org/licenses/MIT)
-![Static Badge](https://img.shields.io/badge/version-0.2.0-blue)
+[![Version](https://img.shields.io/github/v/tag/TSxo/coingecko-supply-api?label=version)](https://github.com/TSxo/coingecko-supply-api/tags)
 
-A high-performance, lightweight, blockchain-agnostic API service written in Rust
-that provides token supply information compatible with [CoinGecko's requirements](https://support.coingecko.com/hc/en-us/articles/29203078866457-Total-Supply-Circulating-Supply-API-Endpoint-Requirement).
-Easily track and report your token's total and circulating supply with minimal
-configuration.
+A Rust service that reports an ERC-20 token's total and circulating supply in
+the format
+[CoinGecko asks for](https://support.coingecko.com/articles/7109559507-total-supply-circulating-supply-api-endpoint-requirement).
+It reads the supply from any EVM chain, subtracts the balances of configured
+addresses such as a treasury, and serves the result over a small JSON API.
 
 ## Features
 
-- **CoinGecko Compatible**: API endpoints that meet CoinGecko's requirements.
-- **Configurable**: Easily exclude specific addresses from circulating supply calculations.
-- **Observable**: Built-in tracing and health endpoints.
-- **Real-time Updates**: Background worker that periodically refreshes supply data.
-- **Simple Deployment**: Ready-to-use Docker images and compose files.
-- **Lightweight**: Minimal resource footprint with efficient memory management.
-
-## Table of Contents
-
-- [Quick Start](#quick-start)
-  - [Using Docker](#using-docker)
-  - [Using Cargo](#using-cargo)
-- [API Endpoints](#api-endpoints)
-- [Configuration](#configuration)
-  - [Sample Configuration](#sample-configuration)
-  - [Environment Variables](#environment-variables)
-- [Service Flow](#service-flow)
-- [Development](#development)
-  - [Prerequisites](#prerequisites)
-  - [Makefile Commands](#makefile-commands)
-  - [Project Structure](#project-structure)
-- [Sepolia Test Contracts](#sepolia-test-contracts)
-  - [SupplyToken](#supplytoken)
-  - [SupplySink](#supplysink)
-  - [Addresses](#addresses)
-- [Docker](#docker)
-- [Production Considerations](#production-considerations)
-- [License](#license)
+- **CoinGecko format**: JSON endpoints for total and circulating supply, with
+  every decimal place included.
+- **Consistent reads**: the total supply and every excluded balance are read at
+  one block, and subtracted with checked arithmetic.
+- **Fails safe**: a refresh that fails or returns inconsistent data keeps the
+  last good value, and no supply is reported before the first one succeeds.
+- **Probes**: `/livez` for liveness and `/readyz` for fresh data.
+- **Observable**: Prometheus metrics on a separate admin port, and structured
+  JSON logs with a request ID on every request. A Compose stack with Prometheus,
+  Loki, and Grafana shows both.
+- **Deployable**: a multi-arch distroless image.
+- **Runs end to end locally**: Docker Compose starts the API, a local Anvil
+  chain, and the monitoring stack, and CI runs the same stack on every pull
+  request.
+- **Documented API**: an OpenAPI 3.1 spec, served at `/openapi.json` and checked
+  against the code in CI.
+- **Ports and adapters**: the supply rule lives in its own crate with no
+  framework dependencies, tested on its own.
+- **Load-aware**: successful responses are cacheable for a minute, and excess
+  load is shed with `503` rather than queued.
 
 ## Quick Start
 
-### Using Docker
-
 ```bash
-# Clone the repository
 git clone https://github.com/TSxo/coingecko-supply-api.git
 cd coingecko-supply-api
 
-# Run with Docker Compose
-make compose/local
+# With the Nix dev shell (provides Rust and just) and Foundry's Anvil:
+nix develop
+just anvil   # in one terminal
+just run     # in another
+
+# Or with Docker Compose, which starts Anvil too:
+just compose
+just observability   # with Prometheus, Loki, and Grafana
 ```
 
-### Using Cargo
-
-```bash
-# Clone the repository
-git clone https://github.com/TSxo/coingecko-supply-api.git
-cd coingecko-supply-api
-
-# Build and run
-cargo run --release
-```
+Every local run reads the [test contracts](docs/configuration.md#test-contracts)
+from a local Anvil chain, so it needs no public RPC and reports exact numbers.
 
 ## API Endpoints
 
 Once running, the service exposes the following endpoints:
 
-| Endpoint              | Description                                      | Example Response             |
-| --------------------- | ------------------------------------------------ | ---------------------------- |
-| `GET /v1/total`       | Returns the formatted total supply as JSON       | `{"result":"2000000000.00"}` |
-| `GET /v1/circulating` | Returns the formatted circulating supply as JSON | `{"result":"1500000000.00"}` |
-| `GET /healthz`        | Health check endpoint                            | `OK`                         |
+| Endpoint              | Description                               | Example Response                          |
+| --------------------- | ----------------------------------------- | ----------------------------------------- |
+| `GET /v1/total`       | The total supply as JSON                  | `{"result":"1000000.000000000000000000"}` |
+| `GET /v1/circulating` | The circulating supply as JSON            | `{"result":"900000.000000000000000000"}`  |
+| `GET /openapi.json`   | The OpenAPI 3.1 description of this API   | JSON, also in `docs/openapi.json`         |
+| `GET /livez`          | Liveness: the process is serving requests | `200 OK`                                  |
+| `GET /readyz`         | Readiness: a fresh supply is available    | `200 OK` or `503 Service Unavailable`     |
 
-## Configuration
+Amounts are formatted from base units with every one of the token's decimal
+places, so no precision is lost. CoinGecko asks for decimals to be included.
 
-Configuration is managed through YAML files in the `configuration` directory:
+Until the first refresh succeeds, the supply endpoints and `/readyz` return
+`503 Service Unavailable` rather than a supply of zero. After that, the supply
+endpoints keep serving the last good value if a refresh fails, and `/readyz`
+returns `503` once that value is older than `server.stale_after` seconds. Errors
+have a JSON body, `{"error": "<message>"}`, that never includes internal details
+such as RPC errors.
 
-- `local.yaml`: Development environment.
-- `staging.yaml`: Staging environment.
-- `production.yaml`: Production environment.
+Successful supply responses carry `Cache-Control: public, max-age=60`; errors
+are never cached. Once `server.max_concurrent_requests` are in flight, further
+requests are answered at once with `503`.
 
-### Sample Configuration
-
-```yaml
-application_name: "coingecko_supply_local"
-token: "0xc3d7A72CcD1eDe897d83c8d768E624Abb69C4118" # <- Your token address
-
-server: # <- Update server configuration here
-  host: "0.0.0.0"
-  port: 3000
-  update_interval: 1200 # 20 minutes
-
-blockchain: # <- Blockchain details
-  chain_id: 11155111
-  rpc_url: "https://ethereum-sepolia-rpc.publicnode.com"
-
-excluded_sources: # <- Sources to exclude from the circulating supply
-  - name: "Sink"
-    address: "0xB1a932A665FB0A1D5d7979cd63e80a59EDCe31B4"
-```
-
-### Environment Variables
-
-You can override configuration values using environment variables with an `APP_`
-prefix and a double underscore `__` separator for nested values. For example:
-
-- `APP_ENVIRONMENT`: Environment to use (`local`, `staging`, or `production`).
-- `APP_SERVER__PORT`: HTTP server port.
-- `APP_BLOCKCHAIN__RPC_URL`: Blockchain RPC URL.
-- `APP_TOKEN`: Your token contract address.
-- `RUST_LOG`: Logging level (e.g., `info`, `debug`).
+Every response carries an `x-request-id` header. A caller's own ID is kept;
+otherwise a UUID is generated. Each request is logged as one JSON line with its
+method, route, request ID, status, and latency.
 
 ## Service Flow
 
-1. The service initializes with configured token and exclusion list.
-2. A background worker periodically fetches token data from the blockchain.
-3. Supply information is stored in memory and made available via HTTP endpoints.
-4. External services like CoinGecko can query these endpoints for up-to-date information.
+1. At startup, the service checks that the RPC is on the configured chain,
+   rejects an excluded address listed twice, and reads the token's metadata.
+2. On each tick, the worker asks the core to refresh. The blockchain adapter
+   reads the total supply and every excluded balance at one pinned block.
+3. The core subtracts the excluded balances with checked arithmetic. If they
+   overflow, exceed the total supply, or do not match the configured addresses,
+   the refresh fails and the previous supply is kept.
+4. The result is stored in memory, and the HTTP endpoints serve it.
+5. On SIGTERM or Ctrl+C, one shared shutdown signal stops the HTTP server
+   accepting connections, lets in-flight requests finish, and stops the worker
+   after any refresh in progress. If that takes longer than `shutdown_timeout`
+   (25 seconds by default), the process exits anyway.
 
-## Development
+## Architecture
 
-### Prerequisites
+The project follows the ports and adapters (hexagonal) pattern, as a Cargo
+workspace of two crates, alongside the Solidity contracts it reads:
 
-- [Rust](https://www.rust-lang.org/tools/install)
-- [Docker](https://docs.docker.com/get-docker/) (optional)
-- [Docker Compose](https://docs.docker.com/compose/install/) (optional)
-- [Make](https://www.gnu.org/software/make/) (optional)
+- `crates/supply-core`: the domain types, the ports, and the service. Its only
+  dependencies are `alloy-primitives`, for `Address` and `U256`, and
+  `thiserror`, so the compiler itself keeps HTTP, the blockchain client,
+  storage, and configuration out of the core.
+- `apps/coingecko-supply`: the adapters and `bootstrap`, the composition root
+  that wires them to the core, plus the binary.
+- `contracts`: the Solidity test token and sink the service reads on Anvil,
+  locally, in Compose, and in the integration tests.
 
-### Makefile Commands
+Errors cross the ports as `SupplyError`, which is `#[non_exhaustive]`, and the
+HTTP adapter maps each variant to a status code. A domain newtype for addresses
+and amounts would add conversions at every boundary without removing a real
+dependency, since every adapter already uses alloy.
 
-```bash
-help                   Print this help message
-dev                    Run the application in development mode
-fmt                    Format all files
-fmt/check              Check formatting of all files
-clippy                 Run clippy on all files
-check                  Run all checks (format, clippy, test)
-test                   Run all tests
-test/unit              Run unit tests only
-test/integration       Run integration tests only
-build                  Build the application in release mode
-build/docker           Build the Docker image
-compose/local          Run the application with Docker Compose (local environment)
-compose/local/d        Run the application with Docker Compose in detached mode (local environment)
-compose/staging        Run the application with Docker Compose (staging environment)
-compose/staging/d      Run the application with Docker Compose in detached mode (staging environment)
-compose/production     Run the application with Docker Compose (production environment)
-compose/production/d   Run the application with Docker Compose in detached mode (production environment)
-compose/down           Stop and remove all Docker Compose resources
-clean                  Remove build artifacts
-clean/docker           Remove Docker images
-docs                   Generate and open documentation
-```
+See [Development](docs/development.md#project-structure) for the full layout.
 
-### Project Structure
+## Documentation
 
-The project follows Domain-Driven Design principles:
-
-```
-.
-├── abi                 # Smart contract ABI.
-├── configuration       # Configuration files.
-├── docker              # Dockerfile and Compose files.
-├── src
-│   ├── application     # Application ports and services.
-│   ├── domain          # Core domain models, repositories, and services.
-│   ├── infrastructure  # External system integrations.
-└── tests               # Integration tests.
-```
-
-## Sepolia Test Contracts
-
-There are two contracts deployed on Sepolia that can be used for testing and
-development purposes.
-
-These contracts provide a controlled environment for verifying the API's ability
-to accurately track total and circulating token supply data.
-
-If you would like to deploy more versions of these contracts for testing, the
-source [can be found here](https://github.com/TSxo/coingecko-supply-contracts).
-
-### SupplyToken
-
-An ERC20 token implementation with a fixed supply distribution:
-
-- Total supply: 1,000,000 tokens.
-- 90% allocated to the contract deployer (considered "in circulation").
-- 10% allocated to a designated sink address (excluded from circulating supply).
-
-### SupplySink
-
-A simple contract that serves as a token sink for the SupplyToken. This contract:
-
-- Can receive and hold tokens.
-- Has no transfer functionality.
-- Represents an address specifically excluded from circulating supply calculations.
-- Simulates tokens that should not be counted in circulating supply (e.g., treasury reserves, locked allocations).
-
-### Addresses
-
-- `SupplyToken`: `0xc3d7A72CcD1eDe897d83c8d768E624Abb69C4118`
-- `SupplySink`: `0xB1a932A665FB0A1D5d7979cd63e80a59EDCe31B4`
-
-## Docker
-
-The project includes a `Dockerfile` and multiple `compose` files for each
-environment under `docker/`.
-
-```bash
-# Build the Docker image
-docker build -f docker/Dockerfile -t coingecko-supply:latest .
-
-# Run with Docker
-docker run -p 3000:3000 -e APP_ENVIRONMENT=production coingecko-supply:latest
-```
-
-Or
-
-```bash
-# Build the Docker image
-make build/docker
-
-# Run with Compose
-make compose/local
-```
-
-## Production Considerations
-
-While this service is designed to be production-ready with built-in tracing and a
-low resource footprint, several additional considerations should be implemented
-for a robust production deployment:
-
-- **HTTPS Termination**: Use a reverse proxy (like Nginx or Traefik) or a load balancer to handle SSL/TLS termination.
-- **Rate Limiting**: Implement rate limiting to prevent API abuse and ensure service stability.
-- **Monitoring**: Set up monitoring and alerting for the service using Prometheus and Grafana.
-- **High Availability**: Deploy multiple instances behind a load balancer for redundancy.
-- **DDoS Protection**: Implement DDoS protection measures through a service like Cloudflare.
-
-The included Docker Compose files provide a solid foundation, but these additional
-measures should be implemented according to your specific production needs.
+- [Configuration](docs/configuration.md): the TOML layers, every setting, and
+  the test contracts.
+- [Operations](docs/operations.md): metrics, logs, the observability stack, and
+  production considerations.
+- [Deployment](docs/deployment.md): the Docker image, Docker Compose, and
+  running the service elsewhere.
+- [Development](docs/development.md): the toolchain, commands, and project
+  structure.
 
 ## License
 
-This project is licensed under the MIT License - see the LICENSE file for details.
+MIT. See [LICENSE](LICENSE).
+

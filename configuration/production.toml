@@ -1,0 +1,3 @@
+# Production: the base settings read the local Anvil test contracts. Set your
+# token, chain, RPC, and excluded sources here or with APP_ environment
+# variables before deploying.

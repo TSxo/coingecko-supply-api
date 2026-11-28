@@ -1,0 +1,7 @@
+# Local development: the base settings, with more frequent refreshes.
+
+[worker]
+update_interval = 60
+
+[server]
+stale_after = 300

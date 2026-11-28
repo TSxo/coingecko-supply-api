@@ -1,0 +1,106 @@
+# The supply API, and an optional observability stack around it.
+#
+#   docker compose up                           # the API alone
+#   docker compose --profile observability up   # with Prometheus, Loki, Alloy, and Grafana
+#
+# API:        http://localhost:3000/v1/circulating
+# Grafana:    http://localhost:3001 (anonymous viewer; admin / admin to edit)
+# Prometheus: http://localhost:9091
+#
+# APP_ENVIRONMENT picks configuration/<environment>.toml and defaults to local.
+
+name: coingecko-supply
+
+services:
+  api:
+    build: .
+    image: coingecko-supply:local
+    environment:
+      - APP_ENVIRONMENT=${APP_ENVIRONMENT:-local}
+      - APP_BLOCKCHAIN__RPC_URL=http://anvil:8545
+      - RUST_LOG=${RUST_LOG:-info}
+    ports:
+      - "3000:3000"
+    # The metrics port is only reachable inside the Compose network.
+    expose:
+      - "9090"
+    depends_on:
+      anvil:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # A local chain with the token and sink from contracts/ already deployed, at
+  # the addresses in base.toml. See configuration.md to rebuild its state.
+  anvil:
+    image: ghcr.io/foundry-rs/foundry:v1.10.0
+    entrypoint: ["anvil"]
+    command:
+      - --host=0.0.0.0
+      - --chain-id=31337
+      - --load-state=/state/state.json
+    volumes:
+      - ./deploy/anvil/state.json:/state/state.json:ro
+    healthcheck:
+      test: ["CMD", "cast", "block-number"]
+      interval: 2s
+      retries: 15
+    restart: unless-stopped
+
+  prometheus:
+    profiles: [observability]
+    image: prom/prometheus:v3.16.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./deploy/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/observability/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports:
+      - "9091:9090"
+    restart: unless-stopped
+
+  loki:
+    profiles: [observability]
+    image: grafana/loki:3.7.10
+    # The image's own single-process config.
+    command:
+      - -config.file=/etc/loki/local-config.yaml
+      - -reporting.enabled=false
+    restart: unless-stopped
+
+  # Grafana Alloy, the telemetry collector. It tails the api container's logs
+  # and pushes them to Loki.
+  alloy:
+    profiles: [observability]
+    image: grafana/alloy:v1.22.0
+    command:
+      - run
+      - /etc/alloy/config.alloy
+      - --storage.path=/var/lib/alloy/data
+    volumes:
+      - ./deploy/observability/config.alloy:/etc/alloy/config.alloy:ro
+      # Read-only access to container logs, for discovery and tailing.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      - loki
+    restart: unless-stopped
+
+  grafana:
+    profiles: [observability]
+    image: grafana/grafana:13.3.2
+    environment:
+      - GF_AUTH_ANONYMOUS_ENABLED=true
+      - GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/var/lib/grafana/dashboards/coingecko-supply.json
+      - GF_ANALYTICS_REPORTING_ENABLED=false
+    volumes:
+      - ./deploy/observability/grafana/datasources.yaml:/etc/grafana/provisioning/datasources/datasources.yaml:ro
+      - ./deploy/observability/grafana/dashboards.yaml:/etc/grafana/provisioning/dashboards/dashboards.yaml:ro
+      - ./deploy/observability/grafana/coingecko-supply.json:/var/lib/grafana/dashboards/coingecko-supply.json:ro
+    ports:
+      - "3001:3000"
+    depends_on:
+      - prometheus
+      - loki
+    restart: unless-stopped

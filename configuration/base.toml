@@ -1,0 +1,35 @@
+# The ERC-20 token whose supply is reported.
+token = "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512"
+
+# Seconds to finish shutting down after SIGTERM or Ctrl+C before exiting
+# anyway. Below Kubernetes' default 30-second grace period.
+shutdown_timeout = 25
+
+[server]
+host = "0.0.0.0"
+port = 3000
+stale_after = 3600     # seconds before /readyz reports the supply as stale
+request_timeout = 10   # seconds before a request is answered with 503
+max_concurrent_requests = 256 # requests in flight before new ones get 503
+
+[admin]
+# The /metrics listener, kept off the public port.
+host = "0.0.0.0"
+port = 9090
+
+[worker]
+update_interval = 1200 # seconds between supply refreshes
+
+[blockchain]
+chain_id = 31337       # checked against the RPC at startup
+rpc_url = "http://127.0.0.1:8545"
+rpc_timeout = 30       # seconds per read, retries included
+max_retries = 5        # for rate-limited and transient RPC errors
+initial_backoff_ms = 500
+compute_units_per_second = 330 # the RPC plan's budget, for the retry backoff
+
+# Addresses whose balances are excluded from the circulating supply. An
+# environment file that sets excluded_sources replaces this whole list.
+[[excluded_sources]]
+name = "Sink"
+address = "0x5FbDB2315678afecb367f032d93F642f64180aa3"
