@@ -14,7 +14,7 @@ Only the latest release receives fixes.
 
 ## Scope
 
-In scope: the service in `apps/` and `crates/`, the published container image,
+In scope: the service in `crates/`, the published container image,
 and the Compose configuration.
 
 The contracts in `contracts/` are test fixtures, deployed only on local Anvil

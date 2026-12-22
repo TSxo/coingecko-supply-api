@@ -10,8 +10,9 @@ overriding the ones before:
 3. `APP_` environment variables, for single settings.
 
 Startup fails with a clear error if a setting is missing or invalid, the refresh
-interval, staleness limit, or shutdown timeout is zero, an excluded address is
-listed twice, or the RPC is on a different chain from `blockchain.chain_id`.
+interval, a timeout, `server.max_concurrent_requests`, or
+`blockchain.compute_units_per_second` is zero, an excluded address is listed
+twice, or the RPC is on a different chain from `blockchain.chain_id`.
 
 ## Sample Configuration
 
@@ -24,7 +25,6 @@ shutdown_timeout = 25          # seconds to stop after a signal before exiting
 [server]
 host = "0.0.0.0"
 port = 3000
-stale_after = 3600             # seconds before /readyz reports stale data
 request_timeout = 10           # seconds before a request gets 503
 max_concurrent_requests = 256  # requests in flight before new ones get 503
 
@@ -55,7 +55,6 @@ prefix and a double underscore `__` separator for nested values. For example:
 
 - `APP_ENVIRONMENT`: Environment to use (`local`, `staging`, or `production`).
 - `APP_SERVER__PORT`: HTTP server port.
-- `APP_SERVER__STALE_AFTER`: Seconds after which `/readyz` reports stale data.
 - `APP_SERVER__REQUEST_TIMEOUT`: Seconds before a request is answered with
   `503`.
 - `APP_SERVER__MAX_CONCURRENT_REQUESTS`: Requests in flight before new ones are
@@ -92,23 +91,20 @@ state, so every local run reports the same exact numbers.
 | `SupplyToken` | `0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512` |
 | `SupplySink`  | `0x5FbDB2315678afecb367f032d93F642f64180aa3` |
 
-The addresses are deterministic: both are deployed with
-`contracts/script/DeploySupply.s.sol` from Anvil's first default account, so the
-sink takes its first nonce and the token its second.
+`just anvil` and the Compose stack both start Anvil with
+`deploy/anvil/start.sh`, which deploys the contracts from the committed
+fixtures in `crates/supply-evm/tests/fixtures` each time the chain starts. CI
+checks those fixtures against a fresh build of `contracts/`, so the local chain
+always runs the current contracts.
 
-The state only needs rebuilding when the contracts change. From the repository
-root, start a fresh chain that writes its state on exit:
+The addresses are deterministic: both contracts are deployed from Anvil's first
+default account, so the sink takes its first nonce and the token its second.
 
-```bash
-anvil --dump-state deploy/anvil/state.json
-```
-
-Then, in another terminal, deploy the contracts, and stop Anvil with Ctrl+C:
+To deploy the contracts to another chain, use the Foundry script:
 
 ```bash
 forge script contracts/script/DeploySupply.s.sol --root contracts \
-  --rpc-url http://127.0.0.1:8545 --broadcast \
-  --unlocked --sender 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266
+  --rpc-url <RPC_URL> --broadcast --account <ACCOUNT>
 ```
 
 To report a real token, set `token`, `blockchain.chain_id`,

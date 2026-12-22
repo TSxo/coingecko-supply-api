@@ -16,9 +16,13 @@ addresses such as a treasury, and serves the result over a small JSON API.
   every decimal place included.
 - **Consistent reads**: the total supply and every excluded balance are read at
   one block, and subtracted with checked arithmetic.
-- **Fails safe**: a refresh that fails or returns inconsistent data keeps the
-  last good value, and no supply is reported before the first one succeeds.
-- **Probes**: `/livez` for liveness and `/readyz` for fresh data.
+- **Fails safe**: a refresh that fails, returns inconsistent data, or reads an
+  older block than the stored supply keeps the last good value, and no supply
+  is reported before the first one succeeds.
+- **Probes**: `/livez` for liveness and `/readyz` for readiness, which holds
+  once a supply has been recorded.
+- **Validated configuration**: settings that would leave the service unable
+  to work, such as a zero timeout or request limit, stop it at startup.
 - **Observable**: Prometheus metrics on a separate admin port, and structured
   JSON logs with a request ID on every request. A Compose stack with Prometheus,
   Loki, and Grafana shows both.
@@ -39,7 +43,7 @@ addresses such as a treasury, and serves the result over a small JSON API.
 git clone https://github.com/TSxo/coingecko-supply-api.git
 cd coingecko-supply-api
 
-# With the Nix dev shell (provides Rust and just) and Foundry's Anvil:
+# With the Nix dev shell, which provides Rust, just, and Foundry:
 nix develop
 just anvil   # in one terminal
 just run     # in another
@@ -62,7 +66,7 @@ Once running, the service exposes the following endpoints:
 | `GET /v1/circulating` | The circulating supply as JSON            | `{"result":"900000.000000000000000000"}`  |
 | `GET /openapi.json`   | The OpenAPI 3.1 description of this API   | JSON, also in `docs/openapi.json`         |
 | `GET /livez`          | Liveness: the process is serving requests | `200 OK`                                  |
-| `GET /readyz`         | Readiness: a fresh supply is available    | `200 OK` or `503 Service Unavailable`     |
+| `GET /readyz`         | Readiness: a supply has been recorded     | `200 OK` or `503 Service Unavailable`     |
 
 Amounts are formatted from base units with every one of the token's decimal
 places, so no precision is lost. CoinGecko asks for decimals to be included.
@@ -70,7 +74,9 @@ places, so no precision is lost. CoinGecko asks for decimals to be included.
 Until the first refresh succeeds, the supply endpoints and `/readyz` return
 `503 Service Unavailable` rather than a supply of zero. After that, the supply
 endpoints keep serving the last good value if a refresh fails, and `/readyz`
-returns `503` once that value is older than `server.stale_after` seconds. Errors
+stays ready. A stale supply is reported by the `SupplyStale` alert, not by
+readiness: failing readiness would take every instance out of rotation at once,
+during exactly the RPC outage the last good value is kept for. Errors
 have a JSON body, `{"error": "<message>"}`, that never includes internal details
 such as RPC errors.
 
@@ -90,7 +96,8 @@ method, route, request ID, status, and latency.
    reads the total supply and every excluded balance at one pinned block.
 3. The core subtracts the excluded balances with checked arithmetic. If they
    overflow, exceed the total supply, or do not match the configured addresses,
-   the refresh fails and the previous supply is kept.
+   or if the snapshot's block is older than the stored supply's, as from a
+   lagging RPC node, the refresh fails and the previous supply is kept.
 4. The result is stored in memory, and the HTTP endpoints serve it.
 5. On SIGTERM or Ctrl+C, one shared shutdown signal stops the HTTP server
    accepting connections, lets in-flight requests finish, and stops the worker
@@ -100,21 +107,41 @@ method, route, request ID, status, and latency.
 ## Architecture
 
 The project follows the ports and adapters (hexagonal) pattern, as a Cargo
-workspace of two crates, alongside the Solidity contracts it reads:
+workspace of four crates, alongside the Solidity contracts it reads:
 
 - `crates/supply-core`: the domain types, the ports, and the service. Its only
   dependencies are `alloy-primitives`, for `Address` and `U256`, and
   `thiserror`, so the compiler itself keeps HTTP, the blockchain client,
   storage, and configuration out of the core.
-- `apps/coingecko-supply`: the adapters and `bootstrap`, the composition root
-  that wires them to the core, plus the binary.
+- `crates/supply-evm`: the outbound adapters that read the token through
+  alloy's providers.
+- `crates/supply-http`: the inbound HTTP adapter: the Axum router, middleware,
+  DTOs, and OpenAPI description, with no socket.
+- `crates/supply-server`: the `coingecko-supply` binary. `bootstrap`, the
+  composition root, wires every adapter to the core, and the crate also holds
+  the adapters too small to need a crate: the listeners, the refresh worker,
+  and the in-memory repository.
 - `contracts`: the Solidity test token and sink the service reads on Anvil,
   locally, in Compose, and in the integration tests.
 
-Errors cross the ports as `SupplyError`, which is `#[non_exhaustive]`, and the
-HTTP adapter maps each variant to a status code. A domain newtype for addresses
-and amounts would add conversions at every boundary without removing a real
-dependency, since every adapter already uses alloy.
+The adapter crates depend only on `supply-core`, never on each other, and only
+`supply-server` knows them all. So the compiler keeps the HTTP adapter out of
+the blockchain code, and alloy's providers and Axum each build only in the
+crate that uses them.
+
+Each driving adapter depends only on the inbound port it uses: the HTTP adapter
+reads through `QuerySupply`, and the worker writes through `RefreshSupply`, so
+the HTTP adapter cannot trigger a refresh. The core reads the time through a
+`Clock` port to stamp each refresh, so its tests can fix the time.
+
+Data that breaks a domain rule is an `InvalidData` error, with a variant for
+each rule. Errors cross the ports as `SupplyError`, which wraps it, is
+`#[non_exhaustive]`, and keeps the source of upstream and storage failures, and
+the HTTP adapter maps each variant to a status code. Errors that belong to an
+adapter, such as failing to format a response or to connect to the RPC at
+startup, stay in that adapter. A domain newtype for addresses and amounts would
+add conversions at every boundary without removing a real dependency, since
+every adapter already uses alloy.
 
 See [Development](docs/development.md#project-structure) for the full layout.
 
@@ -132,4 +159,3 @@ See [Development](docs/development.md#project-structure) for the full layout.
 ## License
 
 MIT. See [LICENSE](LICENSE).
-

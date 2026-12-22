@@ -2,6 +2,3 @@
 
 [worker]
 update_interval = 60
-
-[server]
-stale_after = 300

@@ -2,11 +2,11 @@
 # updates into a single pull request per ecosystem, with a 14-day cooldown.
 #
 # Not covered here, and bumped by hand instead:
-# - The Rust toolchain: rust-toolchain.toml, the hash in flake.nix, and
-#   RUST_VERSION in the Dockerfile must change together.
+# - The Rust toolchain: rust-toolchain.toml and RUST_VERSION in the Dockerfile
+#   must change together.
+# - The nightly that provides rustfmt, dated in flake.nix.
 # - The Dockerfile's base images, which are set from RUST_VERSION or an
 #   unversioned distroless tag.
-# - The image versions in compose.yaml.
 # - The Solidity libraries in contracts/lib. Update them to tags with
 #   `forge update`.
 version: 2
@@ -33,7 +33,8 @@ updates:
       github-actions:
         patterns: ["*"]
 
-  # The observability images in compose.yaml.
+  # The Foundry and observability images in compose.yaml. The dev shell and CI
+  # take Foundry from nixpkgs instead, so its version there can differ.
   - package-ecosystem: docker-compose
     directory: /
     schedule:
@@ -44,7 +45,7 @@ updates:
       docker-compose:
         patterns: ["*"]
 
-  # The nixpkgs and fenix inputs in flake.lock.
+  # The nixpkgs and rust-overlay inputs in flake.lock.
   - package-ecosystem: nix
     directory: /
     schedule:

@@ -1,6 +1,7 @@
 use alloy_primitives::Address;
 
-use crate::domain::{SupplyError, Token};
+use crate::domain::Token;
+use crate::port::SupplyError;
 
 /// Reads a token's metadata from an external source, such as the chain.
 pub trait TokenMetadataProvider: Send + Sync {
@@ -8,7 +9,8 @@ pub trait TokenMetadataProvider: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Returns [`SupplyError::Upstream`] if the data could not be retrieved.
+    /// Returns [`SupplyError::Upstream`] if the data could not be retrieved, or
+    /// [`SupplyError::InvalidData`] if it does not describe a valid token.
     fn fetch_token_metadata(
         &self,
         token_address: Address,

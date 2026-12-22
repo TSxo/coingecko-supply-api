@@ -1,0 +1,17 @@
+# Markdown style, applied by `just fmt` and checked by `just fmt-check`.
+# Running tools on code blocks stays off, as it is by default.
+
+[global]
+include = ["**/*.md"]
+exclude = ["contracts/lib/**"]
+extend-enable = ["MD060"]
+
+[MD013]
+line-length = 80
+tables = false
+code-blocks = false
+reflow = true
+
+[MD060]
+style = "aligned"
+max-width = 0

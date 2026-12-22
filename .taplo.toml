@@ -1,0 +1,8 @@
+# TOML style, applied by `just fmt` and checked by `just fmt-check`.
+include = ["**/*.toml"]
+exclude = ["contracts/lib/**", "target/**"]
+
+[formatting]
+column_width = 100
+indent_string = "    "
+align_comments = false

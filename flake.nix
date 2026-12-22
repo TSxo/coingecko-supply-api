@@ -4,15 +4,18 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
-    fenix = {
-      url = "github:nix-community/fenix";
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-
   };
 
   outputs =
-    { fenix, nixpkgs, ... }:
+    {
+      nixpkgs,
+      rust-overlay,
+      ...
+    }:
     let
       systems = [
         "aarch64-darwin"
@@ -21,27 +24,36 @@
       ];
 
       forAllSystems = nixpkgs.lib.genAttrs systems;
-
     in
     {
       devShells = forAllSystems (
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
+          rustBin = rust-overlay.lib.mkRustBin { } pkgs;
 
-          rustToolchain = fenix.packages.${system}.fromToolchainFile {
-            file = ./rust-toolchain.toml;
-            sha256 = "sha256-MFHoWVcPZKjFrLnQnodCXbUsfZcofGfo9tV9fTTvklg=";
-          };
+          # The stable Rust that rust-toolchain.toml names, so that rustup and
+          # this shell build with the same compiler. rust-overlay carries the
+          # hash of every release, so none is needed here.
+          rustToolchain = rustBin.fromRustupToolchainFile ./rust-toolchain.toml;
+
+          # The nightly rustfmt that the options in rustfmt.toml need.
+          # Formatting is the only nightly tool.
+          rustfmtNightly = rustBin.nightly."2026-12-21".rustfmt;
         in
         {
           default = pkgs.mkShell {
             packages = [
-              fenix.packages.${system}.latest.rustfmt
+              # Before the toolchain, so that `cargo fmt` finds this rustfmt.
+              rustfmtNightly
               rustToolchain
+              pkgs.cargo-deny
               pkgs.cargo-llvm-cov
+              pkgs.foundry
               pkgs.jq
               pkgs.just
+              pkgs.rumdl
+              pkgs.taplo
             ];
             hardeningDisable = [ "fortify" ];
             RUST_SRC_PATH = "${rustToolchain}/lib/rustlib/src/rust/library";

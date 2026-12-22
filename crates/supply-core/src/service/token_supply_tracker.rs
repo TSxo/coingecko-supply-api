@@ -1,20 +1,29 @@
-use std::time::SystemTime;
-
 use alloy_primitives::{Address, U256};
 
-use crate::domain::{ExcludedSources, SupplyError, SupplySnapshot, Token, TokenSupply};
-use crate::port::inbound::TokenSupplyService;
-use crate::port::outbound::{TokenMetadataProvider, TokenSupplyProvider, TokenSupplyRepository};
+use crate::domain::{ExcludedSources, InvalidData, SupplySnapshot, Token, TokenSupply};
+use crate::port::SupplyError;
+use crate::port::inbound::{QuerySupply, RefreshSupply};
+use crate::port::outbound::{
+    Clock, SystemClock, TokenMetadataProvider, TokenSupplyProvider, TokenSupplyRepository,
+};
 
-/// Tracks one token's supply: the core's implementation of
-/// [`TokenSupplyService`].
+/// Tracks one token's supply: the core's implementation of [`QuerySupply`] and
+/// [`RefreshSupply`].
 ///
 /// A refresh reads a [`SupplySnapshot`] from the provider, derives the
-/// circulating supply with [`circulating_supply`], and stores the result. Reads
-/// come from the repository.
-pub struct TokenSupplyTracker<S, R> {
+/// circulating supply with [`circulating_supply`], stamps it with the clock's
+/// time, and stores the result. Reads come from the repository.
+///
+/// A refresh never replaces the stored supply with one read at an older
+/// block. This assumes one refresher, the worker, so the check and the store
+/// cannot interleave with another refresh.
+///
+/// The clock defaults to [`SystemClock`]; [`Self::with_clock`] swaps it, for
+/// example for a fixed clock in tests.
+pub struct TokenSupplyTracker<S, R, C = SystemClock> {
     provider: S,
     repository: R,
+    clock: C,
     token: Token,
     excluded_sources: ExcludedSources,
 }
@@ -45,7 +54,8 @@ where
 
     /// Creates a tracker that reports `token`'s supply, reading it from
     /// `provider`, storing it in `repository`, and excluding the balances of
-    /// `excluded_sources` from the circulating supply.
+    /// `excluded_sources` from the circulating supply. It uses the
+    /// [`SystemClock`].
     pub const fn new(
         provider: S,
         repository: R,
@@ -55,16 +65,32 @@ where
         Self {
             provider,
             repository,
+            clock: SystemClock,
             token,
             excluded_sources,
         }
     }
 }
 
-impl<S, R> TokenSupplyService for TokenSupplyTracker<S, R>
+impl<S, R, C> TokenSupplyTracker<S, R, C> {
+    /// Returns the same tracker, using `clock` instead of its current clock.
+    #[must_use]
+    pub fn with_clock<K: Clock>(self, clock: K) -> TokenSupplyTracker<S, R, K> {
+        TokenSupplyTracker {
+            provider: self.provider,
+            repository: self.repository,
+            clock,
+            token: self.token,
+            excluded_sources: self.excluded_sources,
+        }
+    }
+}
+
+impl<S, R, C> RefreshSupply for TokenSupplyTracker<S, R, C>
 where
     S: TokenSupplyProvider,
     R: TokenSupplyRepository,
+    C: Clock,
 {
     async fn refresh(&self) -> Result<TokenSupply, SupplyError> {
         let snapshot = self
@@ -72,19 +98,39 @@ where
             .fetch_snapshot(&self.token, &self.excluded_sources.addresses())
             .await?;
 
+        // A lagging node can answer with an older block than the last refresh
+        // read; keep the newer supply. The same block is a valid re-read.
+        if let Some(stored) = self.repository.get_current().await?
+            && snapshot.block_number < stored.block_number()
+        {
+            return Err(SupplyError::BlockBehind {
+                stored: stored.block_number(),
+                read: snapshot.block_number,
+            });
+        }
+
         let supply = TokenSupply::new(
             snapshot.total_supply,
             circulating_supply(&snapshot, &self.excluded_sources)?,
-            self.token.decimals,
+            self.token.decimals(),
             snapshot.block_number,
-            SystemTime::now(),
+            self.clock.now(),
         )?;
 
         self.repository.store(supply.clone()).await?;
 
         Ok(supply)
     }
+}
 
+// Reads need neither the provider nor the clock, so `S` and `C` are only bound
+// by what the port requires.
+impl<S, R, C> QuerySupply for TokenSupplyTracker<S, R, C>
+where
+    S: Send + Sync,
+    R: TokenSupplyRepository,
+    C: Send + Sync,
+{
     async fn current(&self) -> Result<TokenSupply, SupplyError> {
         self.repository
             .get_current()
@@ -98,16 +144,18 @@ where
 ///
 /// # Errors
 ///
-/// Returns [`SupplyError::InvalidData`] if the snapshot does not hold exactly
-/// one balance for each excluded source, in any order, if the excluded balances
-/// overflow, or if they exceed the total supply. Each of these would otherwise
-/// publish a wrong number, so the caller keeps the previous supply instead.
+/// Returns [`InvalidData::BalancesMismatch`] if the snapshot does not hold
+/// exactly one balance for each excluded source, in any order,
+/// [`InvalidData::ExcludedOverflow`] if the excluded balances overflow, or
+/// [`InvalidData::ExcludedExceedsTotal`] if they exceed the total supply. Each
+/// of these would otherwise publish a wrong number, so the caller keeps the
+/// previous supply instead.
 ///
 /// # Examples
 ///
 /// ```
 /// use alloy_primitives::{U256, address};
-/// use supply_core::domain::{ExcludedSources, Source, SupplyError, SupplySnapshot};
+/// use supply_core::domain::{ExcludedSources, InvalidData, Source, SupplySnapshot};
 /// use supply_core::service::circulating_supply;
 ///
 /// let sink = address!("0x5FbDB2315678afecb367f032d93F642f64180aa3");
@@ -122,46 +170,45 @@ where
 ///
 /// assert!(matches!(
 ///     circulating_supply(&snapshot, &sources),
-///     Err(SupplyError::InvalidData(_))
+///     Err(InvalidData::ExcludedExceedsTotal { .. })
 /// ));
-/// # Ok::<(), SupplyError>(())
+/// # Ok::<(), InvalidData>(())
 /// ```
 pub fn circulating_supply(
     snapshot: &SupplySnapshot,
     sources: &ExcludedSources,
-) -> Result<U256, SupplyError> {
+) -> Result<U256, InvalidData> {
     // The same addresses, each as often, in any order: a missing, extra,
     // repeated, or unknown balance makes the sorted lists differ.
     let mut expected = sources.addresses();
-    let mut returned: Vec<_> = snapshot.balances.iter().map(|(a, _)| *a).collect();
+    let mut received: Vec<_> = snapshot.balances.iter().map(|(a, _)| *a).collect();
     expected.sort_unstable();
-    returned.sort_unstable();
+    received.sort_unstable();
 
-    if returned != expected {
-        return Err(SupplyError::InvalidData(format!(
-            "expected one balance for each of {} excluded sources, received {}",
-            expected.len(),
-            returned.len()
-        )));
+    if received != expected {
+        return Err(InvalidData::BalancesMismatch { expected, received });
     }
 
     let excluded = snapshot
         .balances
         .iter()
         .try_fold(U256::ZERO, |sum, (_, balance)| sum.checked_add(*balance))
-        .ok_or_else(|| SupplyError::InvalidData("excluded balances overflow".into()))?;
+        .ok_or(InvalidData::ExcludedOverflow)?;
 
-    snapshot.total_supply.checked_sub(excluded).ok_or_else(|| {
-        SupplyError::InvalidData(format!(
-            "excluded balances ({excluded}) exceed the total supply ({}) at block {}",
-            snapshot.total_supply, snapshot.block_number
-        ))
-    })
+    snapshot
+        .total_supply
+        .checked_sub(excluded)
+        .ok_or(InvalidData::ExcludedExceedsTotal {
+            excluded,
+            total: snapshot.total_supply,
+            block: snapshot.block_number,
+        })
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
+    use std::time::{Duration, SystemTime};
 
     use alloy_primitives::{Address, address};
 
@@ -224,7 +271,9 @@ mod tests {
     impl TokenSupplyRepository for MockRepository {
         async fn store(&self, supply: TokenSupply) -> Result<(), SupplyError> {
             if self.fails {
-                return Err(SupplyError::Storage("simulated store failure".into()));
+                return Err(SupplyError::storage(std::io::Error::other(
+                    "simulated store failure",
+                )));
             }
 
             *self.stored.lock().unwrap() = Some(supply);
@@ -233,11 +282,27 @@ mod tests {
 
         async fn get_current(&self) -> Result<Option<TokenSupply>, SupplyError> {
             if self.fails {
-                return Err(SupplyError::Storage("simulated read failure".into()));
+                return Err(SupplyError::storage(std::io::Error::other(
+                    "simulated read failure",
+                )));
             }
 
             Ok(self.stored.lock().unwrap().clone())
         }
+    }
+
+    /// A clock that always reads the same time.
+    struct FixedClock(SystemTime);
+
+    impl Clock for FixedClock {
+        fn now(&self) -> SystemTime {
+            self.0
+        }
+    }
+
+    /// The time `FixedClock` reads in these tests.
+    fn start() -> SystemTime {
+        SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000)
     }
 
     const SINK: Address = address!("0x00000000000000000000000000000000000000aa");
@@ -245,7 +310,7 @@ mod tests {
 
     fn token() -> Token {
         let address = address!("0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512");
-        Token::new("Supply", "SUPPLY", address, 18)
+        Token::new("Supply", "SUPPLY", address, 18).unwrap()
     }
 
     fn sources(addresses: &[Address]) -> ExcludedSources {
@@ -273,8 +338,16 @@ mod tests {
         total: u64,
         balances: &[(Address, u64)],
         holders: &[Address],
-    ) -> Result<U256, SupplyError> {
+    ) -> Result<U256, InvalidData> {
         circulating_supply(&snapshot(total, balances), &sources(holders))
+    }
+
+    /// The error for balances of `received` when `expected` are excluded.
+    fn mismatch(expected: &[Address], received: &[Address]) -> Result<U256, InvalidData> {
+        Err(InvalidData::BalancesMismatch {
+            expected: expected.to_vec(),
+            received: received.to_vec(),
+        })
     }
 
     /// A tracker for `token()` that excludes `holders`.
@@ -314,7 +387,14 @@ mod tests {
     fn circulating_supply_rejects_balances_above_the_total() {
         let result = circulating(100, &[(SINK, 150)], &[SINK]);
 
-        assert!(matches!(result, Err(SupplyError::InvalidData(_))));
+        assert_eq!(
+            result,
+            Err(InvalidData::ExcludedExceedsTotal {
+                excluded: U256::from(150),
+                total: U256::from(100),
+                block: 100
+            })
+        );
     }
 
     #[test]
@@ -327,14 +407,14 @@ mod tests {
 
         let result = circulating_supply(&snapshot, &sources(&[SINK, TREASURY]));
 
-        assert!(matches!(result, Err(SupplyError::InvalidData(_))));
+        assert_eq!(result, Err(InvalidData::ExcludedOverflow));
     }
 
     #[test]
     fn circulating_supply_rejects_a_snapshot_missing_a_balance() {
         let result = circulating(1_000, &[(SINK, 100)], &[SINK, TREASURY]);
 
-        assert!(matches!(result, Err(SupplyError::InvalidData(_))));
+        assert_eq!(result, mismatch(&[SINK, TREASURY], &[SINK]));
     }
 
     #[test]
@@ -349,14 +429,14 @@ mod tests {
         // As many balances as sources, but one source counted twice.
         let result = circulating(1_000, &[(SINK, 100), (SINK, 100)], &[SINK, TREASURY]);
 
-        assert!(matches!(result, Err(SupplyError::InvalidData(_))));
+        assert_eq!(result, mismatch(&[SINK, TREASURY], &[SINK, SINK]));
     }
 
     #[test]
     fn circulating_supply_rejects_balances_for_other_addresses() {
         let result = circulating(1_000, &[(TREASURY, 100)], &[SINK]);
 
-        assert!(matches!(result, Err(SupplyError::InvalidData(_))));
+        assert_eq!(result, mismatch(&[SINK], &[TREASURY]));
     }
 
     #[tokio::test]
@@ -396,7 +476,12 @@ mod tests {
 
         let result = bad.refresh().await;
 
-        assert!(matches!(result, Err(SupplyError::InvalidData(_))));
+        assert!(matches!(
+            result,
+            Err(SupplyError::InvalidData(
+                InvalidData::ExcludedExceedsTotal { .. }
+            ))
+        ));
         assert_eq!(bad.current().await.unwrap(), stored);
     }
 
@@ -443,7 +528,7 @@ mod tests {
     async fn load_reads_the_token_metadata_first() {
         let tracker = TokenSupplyTracker::load(
             &MockMetadata,
-            token().address,
+            token().address(),
             MockProvider::returning(snapshot(1_000, &[])),
             MockRepository::working(),
             sources(&[]),
@@ -472,5 +557,68 @@ mod tests {
             service.current().await,
             Err(SupplyError::Storage(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn refresh_stamps_the_supply_with_the_clock() {
+        let service = service(
+            MockProvider::returning(snapshot(1_000, &[(SINK, 100)])),
+            MockRepository::working(),
+            &[SINK],
+        )
+        .with_clock(FixedClock(start()));
+
+        let supply = service.refresh().await.unwrap();
+
+        assert_eq!(supply.fetched_at(), start());
+    }
+
+    /// Refreshes once at block 100, then returns a tracker over the same
+    /// repository whose provider reads `next` instead.
+    async fn refreshed_then_reading(
+        next: SupplySnapshot,
+    ) -> TokenSupplyTracker<MockProvider, MockRepository> {
+        let first = service(
+            MockProvider::returning(snapshot(1_000, &[(SINK, 100)])),
+            MockRepository::working(),
+            &[SINK],
+        );
+        first.refresh().await.unwrap();
+
+        TokenSupplyTracker::new(
+            MockProvider::returning(next),
+            first.repository,
+            token(),
+            sources(&[SINK]),
+        )
+    }
+
+    #[tokio::test]
+    async fn refresh_keeps_the_stored_supply_when_the_block_is_older() {
+        let older = SupplySnapshot {
+            block_number: 99,
+            ..snapshot(2_000, &[(SINK, 100)])
+        };
+        let service = refreshed_then_reading(older).await;
+
+        let result = service.refresh().await;
+
+        assert!(matches!(
+            result,
+            Err(SupplyError::BlockBehind {
+                stored: 100,
+                read: 99
+            })
+        ));
+        assert_eq!(service.current().await.unwrap().total(), U256::from(1_000));
+    }
+
+    #[tokio::test]
+    async fn refresh_accepts_the_same_block_again() {
+        let service = refreshed_then_reading(snapshot(1_000, &[(SINK, 200)])).await;
+
+        let supply = service.refresh().await.unwrap();
+
+        assert_eq!(supply.circulating(), U256::from(800));
     }
 }

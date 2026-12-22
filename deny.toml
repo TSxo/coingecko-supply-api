@@ -1,0 +1,48 @@
+# cargo-deny: dependency licences, bans, sources, and security advisories.
+#
+#   just deny        # licences, bans, and sources: changes only with Cargo.lock
+#   just advisories  # RustSec advisories: can fail whenever one is published
+#
+# CI runs `just deny` on every change and `just advisories` monthly. Both run
+# inside `nix develop`, which provides cargo-deny.
+# Reference: https://embarkstudios.github.io/cargo-deny/
+
+[advisories]
+# Vulnerabilities and unsound crates always fail. Add an entry here, with a
+# reason, only for an advisory that cannot affect this service, and remove it
+# once the dependency that pulls the crate in moves past it.
+ignore = [
+    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5 comes in through k256 in alloy-primitives. The advisory is about timing side channels on secret integers; this service never signs or holds a key, and only the Anvil tests enable alloy's signer. Fixed in 0.7.6, which alloy does not use yet." },
+    { id = "RUSTSEC-2024-0436", reason = "paste is unmaintained, not vulnerable. It is a compile-time macro used by alloy-primitives, with no runtime code in this service." },
+]
+
+[licenses]
+# Permissive licences only.
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.8
+
+[bans]
+# No `*` version requirements. Path dependencies between the workspace crates
+# are allowed without a version, since none of them is published.
+wildcards = "deny"
+allow-wildcard-paths = true
+
+# alloy's dependency tree pulls in about twenty crates at two versions, which
+# this repository cannot remove, so duplicates are not reported.
+multiple-versions = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
