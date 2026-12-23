@@ -64,7 +64,7 @@ services:
 
   loki:
     profiles: [observability]
-    image: grafana/loki:3.7.10
+    image: grafana/loki:3.7.11
     # The image's own single-process config.
     command:
       - -config.file=/etc/loki/local-config.yaml
@@ -90,7 +90,7 @@ services:
 
   grafana:
     profiles: [observability]
-    image: grafana/grafana:13.3.2
+    image: grafana/grafana:13.4.0
     environment:
       - GF_AUTH_ANONYMOUS_ENABLED=true
       - GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer
