@@ -1,4 +1,5 @@
-use crate::domain::{SupplyError, TokenSupply};
+use crate::domain::TokenSupply;
+use crate::port::SupplyError;
 
 /// Stores the current token supply and reads it back.
 pub trait TokenSupplyRepository: Send + Sync {

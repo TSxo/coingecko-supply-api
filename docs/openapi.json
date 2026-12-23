@@ -6,7 +6,7 @@
     "license": {
       "name": "MIT"
     },
-    "version": "0.4.0"
+    "version": "0.5.0"
   },
   "paths": {
     "/livez": {
@@ -29,14 +29,14 @@
           "health"
         ],
         "summary": "Readiness",
-        "description": "Returns `200 OK`, with an empty body, when a supply has been recorded and is\nyounger than `stale_after`. Otherwise it returns `503 Service Unavailable`:\nbefore the first successful refresh, when refreshes have been failing for\nlonger than `stale_after`, or when the supply cannot be read.",
+        "description": "Returns `200 OK`, with an empty body, once a supply has been recorded, even\nif later refreshes fail, because the supply endpoints keep serving the last\ngood value. It returns `503 Service Unavailable` before the first successful\nrefresh, or when the supply cannot be read. A stale supply is for alerting,\nnot readiness: failing it would take every instance out of rotation at once.",
         "operationId": "readyz",
         "responses": {
           "200": {
-            "description": "A supply has been recorded and is fresh"
+            "description": "A supply has been recorded"
           },
           "503": {
-            "description": "No supply yet, the supply is stale, or it cannot be read"
+            "description": "No supply yet, or it cannot be read"
           }
         }
       }
@@ -47,7 +47,7 @@
           "supply"
         ],
         "summary": "The current circulating supply",
-        "description": "Responds `503 Service Unavailable` until the first refresh has succeeded.\nAfter that it serves the last good value, even if later refreshes fail;\n`/readyz` reports when that value is stale.\n\n# Errors\n\nReturns an [`ApiError`] when no supply is available or it cannot be read\nor formatted; the error becomes a JSON response with its status code.",
+        "description": "Responds `503 Service Unavailable` until the first refresh has succeeded.\nAfter that it serves the last good value, even if later refreshes fail.\n\n# Errors\n\nReturns an [`ApiError`] when no supply is available or it cannot be read\nor formatted; the error becomes a JSON response with its status code.",
         "operationId": "circulating_supply",
         "responses": {
           "200": {
@@ -103,7 +103,7 @@
           "supply"
         ],
         "summary": "The current total supply",
-        "description": "Responds `503 Service Unavailable` until the first refresh has succeeded.\nAfter that it serves the last good value, even if later refreshes fail;\n`/readyz` reports when that value is stale.\n\n# Errors\n\nReturns an [`ApiError`] when no supply is available or it cannot be read\nor formatted; the error becomes a JSON response with its status code.",
+        "description": "Responds `503 Service Unavailable` until the first refresh has succeeded.\nAfter that it serves the last good value, even if later refreshes fail.\n\n# Errors\n\nReturns an [`ApiError`] when no supply is available or it cannot be read\nor formatted; the error becomes a JSON response with its status code.",
         "operationId": "total_supply",
         "responses": {
           "200": {

@@ -1,0 +1,26 @@
+[package]
+name = "supply-evm"
+description = "Outbound adapters that read an ERC-20 token's supply from an EVM chain with alloy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+supply-core.workspace = true
+
+alloy.workspace = true
+futures-util.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+alloy = { workspace = true, features = ["provider-anvil-node", "signer-local"] }
+tokio = { workspace = true, features = ["test-util"] }

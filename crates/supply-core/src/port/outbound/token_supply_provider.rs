@@ -1,6 +1,7 @@
 use alloy_primitives::Address;
 
-use crate::domain::{SupplyError, SupplySnapshot, Token};
+use crate::domain::{SupplySnapshot, Token};
+use crate::port::SupplyError;
 
 /// Reads raw supply data for a token from an external source, such as the
 /// chain.

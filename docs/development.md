@@ -4,18 +4,21 @@
 
 Rust is pinned in [`rust-toolchain.toml`](../rust-toolchain.toml), currently
 1.100.0, and the same version is used by the Nix dev shell, CI, and the Docker
-image. `nix develop` provides it together with `just` and `cargo-llvm-cov`.
-Without Nix, rustup reads `rust-toolchain.toml` and installs the pinned version
-on first use.
+image. `nix develop` provides every tool the recipes need except Docker: Rust,
+`just`, Foundry, `cargo-deny`, `cargo-llvm-cov`, and the formatters. Without
+Nix, rustup reads `rust-toolchain.toml` and installs the pinned version on first
+use.
 
 `rustfmt.toml` uses unstable options, for import grouping and comment wrapping,
-that only a nightly rustfmt applies, so the Nix shell and CI take rustfmt from a
-nightly pinned in `flake.lock`. Without Nix, use `cargo +nightly fmt`.
+that only a nightly rustfmt applies, so the Nix shell and CI take rustfmt, and
+nothing else, from a nightly dated in `flake.nix`. TOML is formatted by Taplo
+and Markdown by rumdl. Without Nix, use `cargo +nightly fmt`.
 
-`just run`, `just test`, and the contract recipes need
+`just anvil`, `just test`, and the contract recipes use
 [Foundry](https://getfoundry.sh/) for `anvil`, `cast`, and `forge`: the tests
-start their own Anvil chains. Docker and Docker Compose are optional, for the
-container workflow.
+start their own Anvil chains. `forge` downloads the Solidity compiler that
+`contracts/foundry.toml` names on the first build. Docker and Docker Compose are
+optional, for the container workflow.
 
 ## Contracts
 
@@ -30,10 +33,11 @@ just contracts       # format check, build, lint, and test
 just fixtures        # rebuild the artifacts the Anvil tests deploy
 ```
 
-The Rust crates never read `contracts/` directly. The Anvil tests deploy the
-committed ABI and bytecode in `apps/coingecko-supply/tests/fixtures`, so a plain
-clone builds and tests the service, and CI fails if those artifacts no longer
-match a fresh build of the contracts.
+The Rust crates never read `contracts/` directly. The Anvil tests, `just
+anvil`, and the Compose stack all deploy the committed ABI and bytecode in
+`crates/supply-evm/tests/fixtures`, so a plain clone builds, tests, and runs
+the service, and CI fails if those artifacts no longer match a fresh build of
+the contracts.
 
 ## Commands
 
@@ -43,8 +47,10 @@ Recipes are defined in the [`justfile`](../justfile); `just` lists them all.
 | --------------------- | --------------------------------------------------------------- |
 | `just run`            | Runs the service against `just anvil`.                          |
 | `just anvil`          | Runs the local Anvil chain, with the contracts deployed.        |
-| `just fmt`            | Formats the Rust code and the contracts.                        |
-| `just qc`             | The local gate: formatting, Clippy, tests, and docs.            |
+| `just fmt`            | Formats the Rust code, TOML, Markdown, and the contracts.       |
+| `just qc`             | Formatting, dependency licences, Clippy, tests, and docs.       |
+| `just deny`           | Dependency licences, banned crates, and sources (cargo-deny).   |
+| `just advisories`     | Dependencies against the RustSec advisory database.             |
 | `just test`           | Every test, including those against a real Anvil chain.         |
 | `just test-doc`       | The doc tests.                                                  |
 | `just openapi`        | Regenerates `docs/openapi.json` after an API change.            |
@@ -70,39 +76,50 @@ locally under `nix develop` runs the same commands with the same tools in CI:
 from the commit under test, starts the whole Compose stack with `compose-check`
 first, and runs `smoke`.
 
+`advisories` runs in its own workflow: monthly, and on changes to `Cargo.lock`
+or `deny.toml`. A new advisory can fail it with no change to the code, so it
+does not block every pull request. An advisory that cannot affect the service
+is ignored in `deny.toml`, with the reason, until the dependency moves past it.
+
 ## Project Structure
 
 The [README](../README.md#architecture) explains the ports and adapters design
-and the two-crate workspace. The layout:
+and the four-crate workspace. The layout:
 
 ```text
 .
-├── apps/coingecko-supply
-│   ├── src
-│   │   ├── adapter
-│   │   │   ├── inbound
-│   │   │   │   ├── admin       # The /metrics listener and AdminConfig.
-│   │   │   │   ├── http        # Axum router, middleware, routes, and DTOs.
-│   │   │   │   └── worker      # Periodic refresh, its metrics, and WorkerConfig.
-│   │   │   └── outbound
-│   │   │       ├── blockchain  # The alloy client, ERC-20 reads, and BlockchainConfig.
-│   │   │       └── persistence # In-memory repository.
-│   │   ├── bootstrap           # Wiring (app.rs), config, telemetry, and shutdown.
-│   │   ├── lib.rs
-│   │   └── main.rs             # Calls bootstrap::run.
-│   └── tests                   # HTTP and Anvil integration tests (see its README).
-├── crates/supply-core/src
-│   ├── domain                  # Token, TokenSupply, Source, and SupplyError.
-│   ├── port
-│   │   ├── inbound             # TokenSupplyService: refresh and current.
-│   │   └── outbound            # Supply provider, metadata provider, repository.
-│   └── service                 # TokenSupplyTracker and circulating_supply.
+├── crates
+│   ├── supply-core/src
+│   │   ├── domain              # Token, TokenSupply, Source, and InvalidData.
+│   │   ├── port                # SupplyError, which every port returns.
+│   │   │   ├── inbound         # QuerySupply and RefreshSupply.
+│   │   │   └── outbound        # Supply and metadata providers, repository, and Clock.
+│   │   └── service             # TokenSupplyTracker and circulating_supply.
+│   ├── supply-evm
+│   │   ├── src                 # The alloy client, ERC-20 reads, and BlockchainConfig.
+│   │   └── tests               # Anvil tests and the contract fixtures (see its README).
+│   ├── supply-http
+│   │   ├── src                 # Axum router, middleware, routes, DTOs, and ServerConfig.
+│   │   └── tests               # In-process router tests (see its README).
+│   └── supply-server
+│       ├── src
+│       │   ├── adapter
+│       │   │   ├── inbound
+│       │   │   │   ├── admin   # The /metrics router and AdminConfig.
+│       │   │   │   ├── listener.rs # Binds a socket and serves a router until shutdown.
+│       │   │   │   └── worker  # Periodic refresh, its metrics, and WorkerConfig.
+│       │   │   └── outbound
+│       │   │       └── persistence # In-memory repository.
+│       │   ├── bootstrap       # Wiring (app.rs), config, telemetry, and shutdown.
+│       │   ├── lib.rs
+│       │   └── main.rs         # The coingecko-supply binary: calls bootstrap::run.
+│       └── tests               # The HTTP server over a real socket.
 ├── configuration               # base.toml and per-environment overrides.
 ├── contracts                   # The test token and sink (Foundry).
 ├── deploy
-│   ├── anvil                   # The local chain's state, with the contracts deployed.
+│   ├── anvil                   # Starts Anvil and deploys the contracts to it.
 │   └── observability           # Prometheus, Alloy, and Grafana configs for Compose.
 ├── compose.yaml                # The API, with an observability profile.
+├── deny.toml                   # cargo-deny: licences, sources, and advisories.
 └── Dockerfile
 ```
-

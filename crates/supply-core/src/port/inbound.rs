@@ -1,8 +1,12 @@
 //! The use cases the core offers to driving adapters.
 //!
-//! The core service implements them, and the HTTP server and the refresh
-//! worker call them.
+//! The core service implements both ports, but each driver depends only on the
+//! one it uses: the HTTP adapter reads through [`QuerySupply`], and the refresh
+//! worker writes through [`RefreshSupply`]. So the HTTP adapter cannot trigger
+//! a refresh, and the worker cannot serve reads.
 
-mod token_supply_service;
+mod query_supply;
+mod refresh_supply;
 
-pub use token_supply_service::TokenSupplyService;
+pub use query_supply::QuerySupply;
+pub use refresh_supply::RefreshSupply;

@@ -9,17 +9,14 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same branch or pull request cancels the older run.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
-  FOUNDRY_VERSION: v1.10.0
 
-# Every step runs inside the Nix dev shell, so CI uses the same pinned tools as
-# `nix develop` locally.
+# Every step runs inside the Nix dev shell.
 defaults:
   run:
     shell: nix develop --command bash -euo pipefail {0}
@@ -42,9 +39,6 @@ jobs:
             target
           key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
-      - uses: foundry-rs/foundry-toolchain@v1.9.2
-        with:
-          version: ${{ env.FOUNDRY_VERSION }}
 
       - run: just qc
 
@@ -58,9 +52,6 @@ jobs:
           persist-credentials: false
           submodules: true
       - uses: cachix/install-nix-action@v32.0.0
-      - uses: foundry-rs/foundry-toolchain@v1.9.2
-        with:
-          version: ${{ env.FOUNDRY_VERSION }}
 
       - run: just contracts
         env:

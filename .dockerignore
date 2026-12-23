@@ -12,7 +12,10 @@ LICENSE
 justfile
 flake.nix
 flake.lock
+.rumdl.toml
+.taplo.toml
 clippy.toml
+deny.toml
 rustfmt.toml
 .editorconfig
 

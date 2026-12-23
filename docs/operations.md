@@ -43,11 +43,11 @@ just observability
   since the last refresh, request rate and p95 latency by route, refresh
   outcomes and duration, and the service's logs from Loki.
 - Prometheus at <http://localhost:9091> scrapes the admin port and evaluates
-  three alerts from `alerts.yml`: a stale supply, failing refreshes, and the
-  service being down.
+  three alerts from `alerts.yml`: a stale or missing supply, failing
+  refreshes, and the service being down.
 - [Grafana Alloy](https://grafana.com/docs/alloy/), Grafana's telemetry
-  collector and the successor to Promtail, discovers the API container through
-  the Docker socket, read-only, and ships its logs to Loki. It is unrelated to
+  collector, discovers the API container through the Docker socket, read-only,
+  and ships its logs to Loki. It is unrelated to
   [alloy-rs](https://github.com/alloy-rs/alloy), the Ethereum library the
   service uses.
 
@@ -69,7 +69,9 @@ a public deployment still needs:
   RPC provider with an SLA, and set `blockchain.rpc_url`.
 - **Rate limiting**: the endpoints are cheap, since they read from memory, but a
   proxy-level limit still protects the service.
-- **Alerting**: alert when `/readyz` fails, which means the supply is missing or
-  older than `server.stale_after`, or use the Prometheus rules in
-  `deploy/observability/alerts.yml`.
-
+- **Alerting**: use the Prometheus rules in `deploy/observability/alerts.yml`.
+  `SupplyStale` is the one that matters most: `/readyz` stays ready while the
+  last good supply is served, however old, so staleness shows only in
+  `supply_last_success_timestamp_seconds`. The alert also fires when the
+  service is up but no refresh has succeeded since it started, when that
+  metric does not exist yet.

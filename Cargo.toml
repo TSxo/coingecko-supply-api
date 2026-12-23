@@ -1,12 +1,9 @@
 [workspace]
 resolver = "3"
-members = [
-    "crates/supply-core",
-    "apps/coingecko-supply",
-]
+members = ["crates/*"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.100.0"
 license = "MIT"
@@ -29,11 +26,24 @@ mod_module_files = "deny"
 
 [workspace.dependencies]
 supply-core = { path = "crates/supply-core" }
+supply-evm = { path = "crates/supply-evm" }
+supply-http = { path = "crates/supply-http" }
 
-alloy = { version = "2.6.1", default-features = false, features = ["contract", "provider-http", "reqwest-rustls-tls", "std"] }
+alloy = { version = "2.6.1", default-features = false, features = [
+    "contract",
+    "provider-http",
+    "reqwest-rustls-tls",
+    "std",
+] }
 alloy-primitives = "1.7.3"
 anyhow = "1.0.105"
-axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "matched-path", "tokio", "tracing"] }
+axum = { version = "0.8.9", default-features = false, features = [
+    "http1",
+    "json",
+    "matched-path",
+    "tokio",
+    "tracing",
+] }
 config = { version = "0.15.27", default-features = false, features = ["toml"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["alloc"] }
 metrics = "0.24.6"
@@ -45,7 +55,14 @@ thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "signal", "time"] }
 tokio-util = "0.7.20"
 tower = { version = "0.5.3", features = ["limit", "load-shed"] }
-tower-http = { version = "0.7.1", features = ["catch-panic", "request-id", "sensitive-headers", "set-header", "timeout", "trace"] }
+tower-http = { version = "0.7.1", features = [
+    "catch-panic",
+    "request-id",
+    "sensitive-headers",
+    "set-header",
+    "timeout",
+    "trace",
+] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 utoipa = "6.0.0"

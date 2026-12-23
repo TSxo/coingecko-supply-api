@@ -1,0 +1,43 @@
+name: Advisories
+
+# Checks the locked dependencies against the RustSec advisory database. New
+# advisories are published without any change here, so this runs monthly, and
+# on changes to the dependencies or deny.toml. Licences, bans, and sources are
+# checked on every change by `just qc` in CI.
+on:
+  schedule:
+    - cron: "0 6 1 * *"
+  pull_request:
+    paths:
+      - Cargo.lock
+      - deny.toml
+  push:
+    branches: [main]
+    paths:
+      - Cargo.lock
+      - deny.toml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: nix develop --command bash -euo pipefail {0}
+
+jobs:
+  advisories:
+    name: RustSec advisories
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v32.0.0
+
+      - run: just advisories

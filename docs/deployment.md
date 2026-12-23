@@ -11,13 +11,15 @@ OpenSSL.
 
 ```bash
 just docker-build
-docker run -p 3000:3000 -e APP_ENVIRONMENT=local coingecko-supply:0.4.0
+docker run -p 3000:3000 -e APP_ENVIRONMENT=local coingecko-supply:0.5.0
 ```
 
 The image has no shell, so it has no Docker `HEALTHCHECK`. Point your
 orchestrator's liveness probe at `/livez` and its readiness probe at `/readyz`,
-so an instance without a fresh supply is taken out of rotation without being
-restarted.
+so an instance that has no supply yet gets no traffic and is not restarted.
+Readiness does not fail on a stale supply, so an RPC outage cannot take every
+instance out of rotation; alert on staleness instead (see
+[Operations](operations.md)).
 
 ### Published Images
 
@@ -28,9 +30,10 @@ build provenance, which `docker buildx imagetools inspect` can show.
 ## Docker Compose
 
 `compose.yaml` runs the whole system locally: the API and an Anvil chain that
-boots from `deploy/anvil/state.json`, which already holds the
-[test contracts](configuration.md#test-contracts) at the addresses in
-`base.toml`. It needs no public RPC, and its numbers are exact.
+deploys the [test contracts](configuration.md#test-contracts) from the
+committed fixtures when it starts, at the addresses in `base.toml`. The API
+starts once they are deployed. It needs no public RPC, and its numbers are
+exact.
 
 ```bash
 just compose         # the API and Anvil
@@ -60,4 +63,3 @@ image built from the commit under test, and then runs `just smoke`.
 
 See [Operations](operations.md#production-considerations) for what a public
 deployment needs.
-

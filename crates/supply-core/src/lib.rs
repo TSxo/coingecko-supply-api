@@ -24,7 +24,7 @@
 //! };
 //!
 //! assert_eq!(circulating_supply(&snapshot, &sources)?, U256::from(900));
-//! # Ok::<(), supply_core::domain::SupplyError>(())
+//! # Ok::<(), supply_core::domain::InvalidData>(())
 //! ```
 
 pub mod domain;

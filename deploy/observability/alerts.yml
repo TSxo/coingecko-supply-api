@@ -1,14 +1,26 @@
 groups:
   - name: coingecko-supply
     rules:
-      # The served supply is older than the default server.stale_after.
+      # The served supply is over an hour old, or the service is up but no
+      # refresh has succeeded since it started, so it serves no supply at all.
+      # /readyz stays ready while the last good value is served, so this alert
+      # is what catches staleness. The second case is needed because the
+      # timestamp metric does not exist until the first successful refresh.
+      # Set the threshold to a few refresh intervals.
       - alert: SupplyStale
-        expr: time() - supply_last_success_timestamp_seconds > 3600
+        expr: |
+          time() - supply_last_success_timestamp_seconds > 3600
+          or (
+            up{job="coingecko-supply"} == 1
+            unless on (job, instance) supply_last_success_timestamp_seconds
+          )
         for: 5m
         labels:
           severity: page
         annotations:
-          summary: The supply has not refreshed for over an hour.
+          summary: >-
+            The supply has not refreshed for over an hour, or not once since
+            the service started.
 
       # Refreshes are failing, even if an older value is still being served.
       - alert: SupplyRefreshFailing

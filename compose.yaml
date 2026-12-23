@@ -29,19 +29,22 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
-  # A local chain with the token and sink from contracts/ already deployed, at
-  # the addresses in base.toml. See configuration.md to rebuild its state.
+  # A local chain that deploys the token and sink from the committed fixtures
+  # each time it starts, at the addresses in base.toml. It is healthy once the
+  # token is deployed. See deploy/anvil/start.sh.
   anvil:
-    image: ghcr.io/foundry-rs/foundry:v1.10.1
-    entrypoint: ["anvil"]
-    command:
-      - --host=0.0.0.0
-      - --chain-id=31337
-      - --load-state=/state/state.json
+    image: ghcr.io/foundry-rs/foundry:v1.11.0
+    entrypoint: ["/bin/sh", "/anvil/start.sh"]
+    environment:
+      - ANVIL_HOST=0.0.0.0
+      - FIXTURES=/anvil/fixtures
     volumes:
-      - ./deploy/anvil/state.json:/state/state.json:ro
+      - ./deploy/anvil/start.sh:/anvil/start.sh:ro
+      - ./crates/supply-evm/tests/fixtures:/anvil/fixtures:ro
     healthcheck:
-      test: ["CMD", "cast", "block-number"]
+      test:
+        - CMD-SHELL
+        - '[ "$$(cast code 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512)" != 0x ]'
       interval: 2s
       retries: 15
     restart: unless-stopped

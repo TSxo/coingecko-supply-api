@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use alloy_primitives::Address;
 
-use super::error::SupplyError;
+use super::InvalidData;
 
 /// A named address whose balance is excluded from the circulating supply, such
 /// as a treasury or a locked allocation.
@@ -38,16 +38,16 @@ impl ExcludedSources {
     ///
     /// # Errors
     ///
-    /// Returns [`SupplyError::InvalidData`] if two sources share an address.
-    pub fn new(sources: Vec<Source>) -> Result<Self, SupplyError> {
+    /// Returns [`InvalidData::DuplicateSource`] if two sources share an
+    /// address.
+    pub fn new(sources: Vec<Source>) -> Result<Self, InvalidData> {
         let mut seen = HashSet::with_capacity(sources.len());
 
         for source in &sources {
             if !seen.insert(source.address) {
-                return Err(SupplyError::InvalidData(format!(
-                    "excluded source address {} is listed more than once",
-                    source.address
-                )));
+                return Err(InvalidData::DuplicateSource {
+                    address: source.address,
+                });
             }
         }
 
@@ -79,7 +79,7 @@ mod tests {
 
         let result = ExcludedSources::new(vec![Source::new("one", a), Source::new("two", a)]);
 
-        assert!(matches!(result, Err(SupplyError::InvalidData(_))));
+        assert_eq!(result, Err(InvalidData::DuplicateSource { address: a }));
     }
 
     #[test]
