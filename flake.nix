@@ -16,6 +16,7 @@
       rust-overlay,
       ...
     }:
+
     let
       systems = [
         "aarch64-darwin"
@@ -24,29 +25,27 @@
       ];
 
       forAllSystems = nixpkgs.lib.genAttrs systems;
+
     in
     {
       devShells = forAllSystems (
         system:
         let
-          pkgs = nixpkgs.legacyPackages.${system};
-          rustBin = rust-overlay.lib.mkRustBin { } pkgs;
+          pkgs = import nixpkgs {
+            inherit system;
+            overlays = [ rust-overlay.overlays.default ];
+          };
 
-          # The stable Rust that rust-toolchain.toml names, so that rustup and
-          # this shell build with the same compiler. rust-overlay carries the
-          # hash of every release, so none is needed here.
-          rustToolchain = rustBin.fromRustupToolchainFile ./rust-toolchain.toml;
-
-          # The nightly rustfmt that the options in rustfmt.toml need.
-          # Formatting is the only nightly tool.
-          rustfmtNightly = rustBin.nightly."2026-12-21".rustfmt;
+          rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+          rustfmtNightly = pkgs.rust-bin.nightly."2026-12-21".rustfmt;
         in
         {
           default = pkgs.mkShell {
             packages = [
-              # Before the toolchain, so that `cargo fmt` finds this rustfmt.
+              # Prefer nightly rustfmt over the stable toolchain's rustfmt.
               rustfmtNightly
               rustToolchain
+
               pkgs.cargo-deny
               pkgs.cargo-llvm-cov
               pkgs.foundry
@@ -55,7 +54,9 @@
               pkgs.rumdl
               pkgs.taplo
             ];
+
             hardeningDisable = [ "fortify" ];
+
             RUST_SRC_PATH = "${rustToolchain}/lib/rustlib/src/rust/library";
           };
         }
