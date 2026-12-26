@@ -18,6 +18,7 @@ mod client;
 mod config;
 mod contracts;
 mod error;
+mod retry;
 mod token_metadata_provider;
 mod token_supply_provider;
 

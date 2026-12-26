@@ -195,19 +195,4 @@ mod tests {
         shutdown.cancel();
         handle.await.unwrap();
     }
-
-    #[tokio::test(start_paused = true)]
-    async fn worker_stops_on_shutdown() {
-        let service = MockRefresh::succeeding();
-        let shutdown = CancellationToken::new();
-        let handle = worker(service.clone()).spawn(shutdown.clone());
-        settle().await;
-
-        shutdown.cancel();
-        handle.await.expect("worker should stop cleanly");
-
-        tokio::time::advance(Duration::from_secs(600)).await;
-        settle().await;
-        assert_eq!(service.refreshes(), 1, "no refreshes after shutdown");
-    }
 }

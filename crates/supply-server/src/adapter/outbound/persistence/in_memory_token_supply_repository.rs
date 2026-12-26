@@ -18,14 +18,6 @@ impl InMemoryTokenSupplyRepository {
     pub fn new() -> Self {
         Self::default()
     }
-
-    /// Creates a repository that already holds `token_supply`.
-    #[must_use]
-    pub fn with_supply(token_supply: TokenSupply) -> Self {
-        Self {
-            token_supply: RwLock::new(Some(token_supply)),
-        }
-    }
 }
 
 impl TokenSupplyRepository for InMemoryTokenSupplyRepository {
@@ -67,9 +59,10 @@ mod tests {
 
     #[tokio::test]
     async fn store_replaces_the_current_supply() {
-        let repo = InMemoryTokenSupplyRepository::with_supply(supply(2_000, 1_000));
+        let repo = InMemoryTokenSupplyRepository::new();
         let new_supply = supply(3_000, 2_000);
 
+        repo.store(supply(2_000, 1_000)).await.unwrap();
         repo.store(new_supply.clone()).await.unwrap();
 
         assert_eq!(repo.get_current().await.unwrap(), Some(new_supply));

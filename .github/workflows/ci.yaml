@@ -54,14 +54,13 @@ jobs:
       - uses: cachix/install-nix-action@v32.1.0
 
       - run: just contracts
-        env:
-          FOUNDRY_PROFILE: ci
       - run: just fixtures-check
 
   # Runs the whole Compose stack, observability included, with the image built
-  # from this commit, then checks the API serves the Anvil token's exact supply.
-  # Building the image also covers the Dockerfile, and Prometheus and Grafana
-  # starting cleanly covers their configs and the alert rules.
+  # from this commit, then checks the API serves the Anvil token's exact supply,
+  # and that the alert rules, the dashboard, and the API's logs all loaded.
+  # Building the image also covers the Dockerfile. `up --wait` alone would not
+  # notice a broken observability config: those containers have no healthcheck.
   e2e:
     name: Compose end to end
     runs-on: ubuntu-24.04
@@ -85,5 +84,6 @@ jobs:
       - run: just compose-check
       - run: docker compose --profile observability up --detach --wait --no-build
       - run: just smoke
+      - run: just observability-check
       - if: failure()
         run: docker compose --profile observability logs

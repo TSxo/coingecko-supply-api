@@ -62,7 +62,8 @@ pub async fn run() -> Result<()> {
     let shutdown = shutdown_on_signal();
 
     let worker = TokenSupplyWorker::new(service.clone(), &config.worker).spawn(shutdown.clone());
-    let upkeep = spawn_metrics_upkeep(metrics.clone(), shutdown.clone());
+    let exporter = metrics.clone();
+    let upkeep = spawn_metrics_upkeep(move || exporter.run_upkeep(), shutdown.clone());
 
     let http = Listener::bind("http", &config.server.host, config.server.port)
         .await

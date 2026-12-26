@@ -17,7 +17,7 @@ pub struct BlockchainConfig {
     /// exponential backoff.
     pub max_retries: u32,
 
-    /// The first retry's backoff, in milliseconds.
+    /// The first retry's backoff, in milliseconds. It doubles with each retry.
     pub initial_backoff_ms: u64,
 
     /// The RPC provider's request budget, in compute units per second, which

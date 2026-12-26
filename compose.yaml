@@ -30,8 +30,8 @@ services:
     restart: unless-stopped
 
   # A local chain that deploys the token and sink from the committed fixtures
-  # each time it starts, at the addresses in base.toml. It is healthy once the
-  # token is deployed. See deploy/anvil/start.sh.
+  # each time it starts, at the addresses in base.toml and local.toml. It is
+  # healthy once the token is deployed. See deploy/anvil/start.sh.
   anvil:
     image: ghcr.io/foundry-rs/foundry:v1.11.0
     entrypoint: ["/bin/sh", "/anvil/start.sh"]

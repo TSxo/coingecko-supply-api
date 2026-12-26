@@ -3,50 +3,19 @@
 Configuration is TOML, in `configuration/`, and is merged in layers, each
 overriding the ones before:
 
-1. `base.toml`: every setting, shared by all environments. The code has no
-   defaults of its own, so this file is the one place a value is set.
-2. `local.toml`, `staging.toml`, or `production.toml`: only what differs. The
-   environment comes from `APP_ENVIRONMENT`, and defaults to `local`.
+1. [`base.toml`](../configuration/base.toml): every setting except
+   `excluded_sources`, shared by all environments. The code has no defaults of
+   its own, so a setting that no layer gives a value stops the service at
+   startup.
+2. `local.toml`, `staging.toml`, or `production.toml`: what differs, and
+   `excluded_sources`. The environment comes from `APP_ENVIRONMENT`, and
+   defaults to `local`.
 3. `APP_` environment variables, for single settings.
 
 Startup fails with a clear error if a setting is missing or invalid, the refresh
 interval, a timeout, `server.max_concurrent_requests`, or
 `blockchain.compute_units_per_second` is zero, an excluded address is listed
 twice, or the RPC is on a different chain from `blockchain.chain_id`.
-
-## Sample Configuration
-
-From `configuration/base.toml`:
-
-```toml
-token = "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512"   # the ERC-20 to report
-shutdown_timeout = 25          # seconds to stop after a signal before exiting
-
-[server]
-host = "0.0.0.0"
-port = 3000
-request_timeout = 10           # seconds before a request gets 503
-max_concurrent_requests = 256  # requests in flight before new ones get 503
-
-[admin]                        # the /metrics listener, off the public port
-host = "0.0.0.0"
-port = 9090
-
-[worker]
-update_interval = 1200         # seconds between refreshes
-
-[blockchain]
-chain_id = 31337               # checked against the RPC at startup
-rpc_url = "http://127.0.0.1:8545"
-rpc_timeout = 30               # seconds per read, retries included
-max_retries = 5                # for rate-limited and transient RPC errors
-initial_backoff_ms = 500
-compute_units_per_second = 330 # the RPC plan's budget, for the retry backoff
-
-[[excluded_sources]]           # balances excluded from circulating supply
-name = "Sink"
-address = "0x5FbDB2315678afecb367f032d93F642f64180aa3"
-```
 
 ## Environment Variables
 
@@ -69,8 +38,11 @@ prefix and a double underscore `__` separator for nested values. For example:
 - `APP_SHUTDOWN_TIMEOUT`: Seconds to finish shutting down before exiting.
 - `RUST_LOG`: Logging level (e.g., `info`, `debug`).
 
-`excluded_sources` is a list, so it can only be set in the TOML files: an
-environment file that sets it replaces the whole list from `base.toml`.
+`excluded_sources` is a list, so set it in the environment's TOML file.
+`staging.toml` and `production.toml` ship without it, and the service does not
+start until it is set: a default would publish a wrong circulating supply for
+your token. If the whole supply circulates, set `excluded_sources = []`. To use
+the published image, mount your file over `/app/configuration/production.toml`.
 
 ## Test Contracts
 

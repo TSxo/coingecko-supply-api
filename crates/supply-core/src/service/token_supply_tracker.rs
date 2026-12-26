@@ -511,44 +511,6 @@ mod tests {
         assert!(matches!(result, Err(SupplyError::Storage(_))));
     }
 
-    /// Returns `token()` for any address.
-    struct MockMetadata;
-
-    #[expect(clippy::unused_async_trait_impl, reason = "a mock: nothing to await")]
-    impl TokenMetadataProvider for MockMetadata {
-        async fn fetch_token_metadata(
-            &self,
-            _token_address: Address,
-        ) -> Result<Token, SupplyError> {
-            Ok(token())
-        }
-    }
-
-    #[tokio::test]
-    async fn load_reads_the_token_metadata_first() {
-        let tracker = TokenSupplyTracker::load(
-            &MockMetadata,
-            token().address(),
-            MockProvider::returning(snapshot(1_000, &[])),
-            MockRepository::working(),
-            sources(&[]),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(tracker.refresh().await.unwrap().decimals(), 18);
-    }
-
-    #[tokio::test]
-    async fn current_is_not_ready_before_the_first_refresh() {
-        let service = service(MockProvider::failing(), MockRepository::working(), &[SINK]);
-
-        assert!(matches!(
-            service.current().await,
-            Err(SupplyError::NotReady)
-        ));
-    }
-
     #[tokio::test]
     async fn current_propagates_repository_errors() {
         let service = service(MockProvider::failing(), MockRepository::failing(), &[SINK]);

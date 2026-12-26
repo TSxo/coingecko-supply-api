@@ -6,24 +6,26 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::routing::{MethodRouter, get as get_route};
-use supply_http::middleware::{Limits, REQUEST_ID_HEADER, apply};
+use supply_http::ServerConfig;
+use supply_http::middleware::{REQUEST_ID_HEADER, apply};
 
-use crate::common::{get, init_tracing, ready, send};
+use crate::common::{get, init_tracing, ready, send, server_config};
 
 /// The middleware stack around a single route at `path`, with the given
-/// request timeout and concurrency limit.
+/// request timeout, in seconds, and concurrency limit.
 fn with_middleware(
     path: &str,
     route: MethodRouter,
-    request_timeout: Duration,
+    request_timeout: u64,
     max_concurrent_requests: usize,
 ) -> Router {
     init_tracing();
     apply(
         Router::new().route(path, route),
-        Limits {
+        &ServerConfig {
             request_timeout,
             max_concurrent_requests,
+            ..server_config()
         },
     )
 }
@@ -68,12 +70,7 @@ async fn error_responses_carry_a_request_id_too() {
 
 #[tokio::test]
 async fn a_panicking_handler_becomes_a_json_500() {
-    let router = with_middleware(
-        "/panic",
-        get_route(|| async { panic!("boom") }),
-        Duration::from_secs(10),
-        256,
-    );
+    let router = with_middleware("/panic", get_route(|| async { panic!("boom") }), 10, 256);
 
     let response = get(router, "/panic").await;
 
@@ -90,7 +87,7 @@ async fn a_slow_handler_times_out_with_503() {
             tokio::time::sleep(Duration::from_secs(60)).await;
             "too late"
         }),
-        Duration::from_secs(1),
+        1,
         256,
     );
 
@@ -107,7 +104,7 @@ async fn requests_beyond_the_concurrency_limit_are_shed_with_503() {
             tokio::time::sleep(Duration::from_secs(5)).await;
             "done"
         }),
-        Duration::from_secs(10),
+        10,
         1,
     );
 

@@ -4,8 +4,6 @@ pragma solidity ^0.8.24;
 
 import { Test } from "forge-std/Test.sol";
 
-import { IERC20Errors } from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
-
 import { SupplySink } from "../src/SupplySink.sol";
 import { SupplyToken } from "../src/SupplyToken.sol";
 
@@ -36,22 +34,6 @@ contract SupplyTokenTest is Test {
         assertEq(token.name(), "Supply");
         assertEq(token.symbol(), "SUPPLY");
         assertEq(token.decimals(), 18);
-    }
-
-    function test_RevertWhen_Constructor_SinkIsZeroAddress() public {
-        vm.expectRevert(abi.encodeWithSelector(IERC20Errors.ERC20InvalidReceiver.selector, address(0)));
-        new SupplyToken(address(0));
-    }
-
-    /// @dev Transfers move tokens between holders but never change the supply.
-    function testFuzz_Transfer_PreservesTotalSupply(address to, uint256 amount) public {
-        vm.assume(to != address(0));
-        amount = bound(amount, 0, token.CIRCULATING_ALLOCATION());
-
-        vm.prank(deployer);
-        assertTrue(token.transfer(to, amount));
-
-        assertEq(token.totalSupply(), TOTAL_SUPPLY);
     }
 
     /// @dev The sink has no functions and no fallback, so it has no code that

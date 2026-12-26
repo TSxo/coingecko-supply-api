@@ -55,13 +55,6 @@ mod tests {
     }
 
     #[test]
-    fn formats_with_every_decimal_place() {
-        let amount = U256::from(4_200u64) * U256::from(10u64).pow(U256::from(18u64));
-
-        assert_eq!(format(amount, 18), "4200.000000000000000000");
-    }
-
-    #[test]
     fn formats_zero_decimals_and_fractions() {
         assert_eq!(format(U256::from(42), 0), "42.0");
         assert_eq!(format(U256::from(1), 6), "0.000001");

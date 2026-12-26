@@ -17,7 +17,6 @@ pub mod middleware;
 pub mod openapi;
 mod route;
 mod router;
-mod state;
 
 pub use config::ServerConfig;
 pub use middleware::{HTTP_REQUEST_DURATION_BUCKETS, HTTP_REQUEST_DURATION_SECONDS};

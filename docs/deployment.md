@@ -31,14 +31,15 @@ build provenance, which `docker buildx imagetools inspect` can show.
 
 `compose.yaml` runs the whole system locally: the API and an Anvil chain that
 deploys the [test contracts](configuration.md#test-contracts) from the
-committed fixtures when it starts, at the addresses in `base.toml`. The API
-starts once they are deployed. It needs no public RPC, and its numbers are
-exact.
+committed fixtures when it starts, at the addresses in `base.toml` and
+`local.toml`. The API starts once they are deployed. It needs no public RPC, and
+its numbers are exact.
 
 ```bash
 just compose         # the API and Anvil
 just smoke           # checks /v1/circulating is exactly 900000.000000000000000000
 just observability   # adds Prometheus, Loki, Alloy, and Grafana
+just observability-check   # checks they loaded their configs
 just compose-down
 ```
 
@@ -48,7 +49,8 @@ shipping, and Grafana's data sources and dashboard. Loki runs on its image's own
 single-process config.
 
 CI runs the whole stack, observability included, on every pull request, with the
-image built from the commit under test, and then runs `just smoke`.
+image built from the commit under test, and then runs `just smoke` and `just
+observability-check`.
 
 ## Running It Elsewhere
 

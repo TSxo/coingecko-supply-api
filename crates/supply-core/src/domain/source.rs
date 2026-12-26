@@ -54,12 +54,6 @@ impl ExcludedSources {
         Ok(Self(sources))
     }
 
-    /// Returns the sources, in configuration order.
-    #[must_use]
-    pub fn sources(&self) -> &[Source] {
-        &self.0
-    }
-
     /// Returns the addresses of the sources, in configuration order.
     #[must_use]
     pub fn addresses(&self) -> Vec<Address> {

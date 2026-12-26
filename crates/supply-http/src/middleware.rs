@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use axum::body::Body;
 use axum::error_handling::HandleErrorLayer;
 use axum::extract::MatchedPath;
-use axum::http::{HeaderName, Request, Response, StatusCode, header};
+use axum::http::{HeaderName, Method, Request, Response, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::IntoResponse;
 use axum::{BoxError, Json, Router};
@@ -15,28 +15,18 @@ use tower::limit::GlobalConcurrencyLimitLayer;
 use tower::load_shed::LoadShedLayer;
 use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
-use tower_http::sensitive_headers::SetSensitiveRequestHeadersLayer;
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
 use tracing::{Span, error, field, info, info_span};
 
+use super::config::ServerConfig;
 use super::dto::ErrorBody;
 
 /// The header that carries the request ID, in both directions.
 pub const REQUEST_ID_HEADER: HeaderName = HeaderName::from_static("x-request-id");
 
-/// The limits the middleware enforces.
-#[derive(Debug, Clone, Copy)]
-pub struct Limits {
-    /// How long a handler may take before the request is answered with `503`.
-    pub request_timeout: Duration,
-
-    /// How many requests may be in flight before new ones are shed with `503`.
-    pub max_concurrent_requests: usize,
-}
-
-/// Wraps `router` in the middleware stack described in the module docs.
-pub fn apply<S>(router: Router<S>, limits: Limits) -> Router<S>
+/// Wraps `router` in the middleware stack, with the limits in `config`.
+pub fn apply<S>(router: Router<S>, config: &ServerConfig) -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
 {
@@ -48,10 +38,6 @@ where
     router.layer(
         ServiceBuilder::new()
             .layer(SetRequestIdLayer::new(REQUEST_ID_HEADER, MakeRequestUuid))
-            .layer(SetSensitiveRequestHeadersLayer::new([
-                header::AUTHORIZATION,
-                header::COOKIE,
-            ]))
             .layer(trace)
             .layer(PropagateRequestIdLayer::new(REQUEST_ID_HEADER))
             .layer(middleware::from_fn(record_metrics))
@@ -60,12 +46,12 @@ where
             // Global: axum builds route layers once per route, so a plain
             // `ConcurrencyLimitLayer` would give each route its own limit.
             .layer(GlobalConcurrencyLimitLayer::new(
-                limits.max_concurrent_requests,
+                config.max_concurrent_requests,
             ))
             .layer(CatchPanicLayer::custom(handle_panic))
             .layer(TimeoutLayer::with_status_code(
                 StatusCode::SERVICE_UNAVAILABLE,
-                limits.request_timeout,
+                Duration::from_secs(config.request_timeout),
             )),
     )
 }
@@ -87,10 +73,28 @@ pub const HTTP_REQUEST_DURATION_BUCKETS: &[f64] = &[
 /// the label's cardinality bounded, however many paths are probed.
 const UNMATCHED_ROUTE: &str = "unmatched";
 
+/// The `method` label for `method`. HTTP allows any token as a method, so the
+/// ones outside the standard share a value, or a caller could add a series with
+/// every request.
+const fn method_label(method: &Method) -> &'static str {
+    match *method {
+        Method::GET => "GET",
+        Method::HEAD => "HEAD",
+        Method::POST => "POST",
+        Method::PUT => "PUT",
+        Method::PATCH => "PATCH",
+        Method::DELETE => "DELETE",
+        Method::OPTIONS => "OPTIONS",
+        Method::TRACE => "TRACE",
+        Method::CONNECT => "CONNECT",
+        _ => "other",
+    }
+}
+
 /// Records [`HTTP_REQUESTS_TOTAL`] and [`HTTP_REQUEST_DURATION_SECONDS`] for
 /// one request.
 async fn record_metrics(request: Request<Body>, next: Next) -> Response<Body> {
-    let method = request.method().to_string();
+    let method = method_label(request.method());
     let route = request
         .extensions()
         .get::<MatchedPath>()
@@ -102,7 +106,7 @@ async fn record_metrics(request: Request<Body>, next: Next) -> Response<Body> {
     let elapsed = started.elapsed().as_secs_f64();
 
     let labels = [
-        ("method", method),
+        ("method", method.to_owned()),
         ("route", route),
         ("status", response.status().as_u16().to_string()),
     ];

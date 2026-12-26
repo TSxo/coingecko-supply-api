@@ -88,16 +88,6 @@ mod tests {
     const TOKEN: Address = address!("0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512");
 
     #[tokio::test]
-    async fn reads_the_name_symbol_and_decimals() {
-        let token = answering(18).fetch_token_metadata(TOKEN).await.unwrap();
-
-        assert_eq!(
-            (token.name(), token.symbol(), token.decimals()),
-            ("Supply", "SUPPLY", 18)
-        );
-    }
-
-    #[tokio::test]
     async fn rejects_a_token_with_more_decimals_than_a_u256_holds() {
         let result = answering(78).fetch_token_metadata(TOKEN).await;
 

@@ -24,11 +24,9 @@ chain_id = 31337 # checked against the RPC at startup
 rpc_url = "http://127.0.0.1:8545"
 rpc_timeout = 30 # seconds per read, retries included
 max_retries = 5 # for rate-limited and transient RPC errors
-initial_backoff_ms = 500
+initial_backoff_ms = 500 # doubles with each retry
 compute_units_per_second = 330 # the RPC plan's budget, for the retry backoff
 
-# Addresses whose balances are excluded from the circulating supply. An
-# environment file that sets excluded_sources replaces this whole list.
-[[excluded_sources]]
-name = "Sink"
-address = "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+# excluded_sources, the addresses whose balances are not circulating, has no
+# value here on purpose: each environment must set its own, so a deployment that
+# forgets to fails at startup instead of publishing a wrong circulating supply.
