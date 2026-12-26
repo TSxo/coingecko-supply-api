@@ -17,9 +17,10 @@ which is separate from the public API port.
 | `supply_circulating_tokens`             | gauge     |                             | Circulating supply in whole tokens.           |
 
 `route` is the matched route, such as `/v1/total`, and every unmatched path is
-counted as `unmatched`, so the label cannot grow without bound. The supply
-gauges are floats and lose precision on very large supplies; the API always
-serves the exact value.
+counted as `unmatched`. `method` is a standard HTTP method, or `other`. So
+neither label can grow without bound, whatever callers send. The supply gauges
+are floats and lose precision on very large supplies; the API always serves the
+exact value.
 
 ## Logs
 
@@ -65,7 +66,7 @@ a public deployment still needs:
   minutes, and says Cloudflare may flag its requests as automated. Allow
   requests with the `User-Agent` `Coingecko +https://coingecko.com/` and the
   header `X-Requested-With: com.coingecko`.
-- **A reliable RPC**: the sample configuration reads a local Anvil chain. Use an
+- **A reliable RPC**: the base configuration reads a local Anvil chain. Use an
   RPC provider with an SLA, and set `blockchain.rpc_url`.
 - **Rate limiting**: the endpoints are cheap, since they read from memory, but a
   proxy-level limit still protects the service.

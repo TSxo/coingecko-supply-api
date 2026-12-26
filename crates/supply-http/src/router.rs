@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
@@ -9,10 +8,9 @@ use supply_core::port::inbound::QuerySupply;
 use tower_http::set_header::SetResponseHeaderLayer;
 
 use super::config::ServerConfig;
-use super::middleware::{self, Limits};
+use super::middleware;
 use super::openapi::openapi_json;
 use super::route::{circulating_supply, livez, readyz, total_supply};
-use super::state::AppState;
 
 /// The `Cache-Control` value for successful supply responses.
 pub const SUPPLY_CACHE_CONTROL: &str = "public, max-age=60";
@@ -25,8 +23,6 @@ pub fn router<T>(service: Arc<T>, config: &ServerConfig) -> Router
 where
     T: QuerySupply + 'static,
 {
-    let state = AppState::new(service);
-
     // Successful supply responses may be cached briefly: the value changes
     // once per refresh. Errors are never cached.
     let supply = Router::new()
@@ -47,13 +43,7 @@ where
         .route("/openapi.json", get(openapi_json))
         .route("/livez", get(livez))
         .route("/readyz", get(readyz::<T>))
-        .with_state(state);
+        .with_state(service);
 
-    middleware::apply(
-        routes,
-        Limits {
-            request_timeout: Duration::from_secs(config.request_timeout),
-            max_concurrent_requests: config.max_concurrent_requests,
-        },
-    )
+    middleware::apply(routes, config)
 }

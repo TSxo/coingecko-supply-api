@@ -1,9 +1,9 @@
+use std::sync::Arc;
+
 use axum::extract::State;
 use axum::http::StatusCode;
 use supply_core::port::inbound::QuerySupply;
 use tracing::warn;
-
-use crate::state::AppState;
 
 /// `GET /livez`: liveness. Returns `200 OK` while the process can answer
 /// requests, so an orchestrator restarts it only when it is truly stuck.
@@ -35,11 +35,11 @@ pub async fn livez() -> StatusCode {
         (status = 503, description = "No supply yet, or it cannot be read"),
     ),
 )]
-pub async fn readyz<T>(State(state): State<AppState<T>>) -> StatusCode
+pub async fn readyz<T>(State(service): State<Arc<T>>) -> StatusCode
 where
     T: QuerySupply + 'static,
 {
-    match state.service.current().await {
+    match service.current().await {
         Ok(_) => StatusCode::OK,
         Err(e) => {
             warn!(error = %e, "Not ready");

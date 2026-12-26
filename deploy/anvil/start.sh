@@ -6,7 +6,7 @@
 #
 # Both contracts are deployed from Anvil's first default account, so the sink
 # takes its first nonce and the token its second. That puts them at the
-# addresses in configuration/base.toml.
+# addresses in configuration/base.toml and configuration/local.toml.
 #
 #   FIXTURES    The fixtures directory. Default: crates/supply-evm/tests/fixtures
 #   ANVIL_HOST  The address Anvil listens on. Default: 127.0.0.1

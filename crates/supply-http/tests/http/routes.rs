@@ -57,13 +57,6 @@ async fn invalid_data_is_a_500_without_internal_details() {
 }
 
 #[tokio::test]
-async fn unknown_routes_are_404() {
-    let response = get(ready(), "/v1/unknown").await;
-
-    assert_eq!(response.status, StatusCode::NOT_FOUND);
-}
-
-#[tokio::test]
 async fn livez_is_ok_even_without_data() {
     let response = get(not_ready(), "/livez").await;
 

@@ -11,8 +11,9 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use alloy::primitives::{Address, U256};
-use alloy::providers::{Provider, ProviderBuilder};
+use alloy::primitives::{Address, U64, U256};
+use alloy::providers::{Provider, ProviderBuilder, ProviderCall, RootProvider};
+use alloy::rpc::client::NoParams;
 use alloy::sol;
 use supply_core::domain::{ExcludedSources, Source, Token, TokenSupply};
 use supply_core::port::SupplyError;
@@ -83,6 +84,23 @@ impl<P: Provider> Deployment<P> {
     }
 }
 
+/// Reports `block` as the latest, although the chain has moved on: what a
+/// refresh sees when a block is mined between its first call and the rest.
+struct StuckAt<P> {
+    provider: Arc<P>,
+    block: u64,
+}
+
+impl<P: Provider> Provider for StuckAt<P> {
+    fn root(&self) -> &RootProvider {
+        self.provider.root()
+    }
+
+    fn get_block_number(&self) -> ProviderCall<NoParams, U64, u64> {
+        ProviderCall::ready(Ok(self.block))
+    }
+}
+
 async fn deploy() -> Deployment<impl Provider + Clone> {
     let provider = Arc::new(ProviderBuilder::new().connect_anvil_with_wallet());
     let client = BlockchainClient::new(provider.clone(), TIMEOUT);
@@ -139,6 +157,46 @@ async fn a_refresh_derives_the_circulating_supply_from_the_chain() {
     assert_eq!(supply.circulating(), tokens(900_000));
     assert_eq!(supply.decimals(), 18);
     assert!(supply.block_number() > 0);
+}
+
+#[tokio::test]
+async fn every_read_uses_the_block_fetched_first() {
+    let deployment = deploy().await;
+    let sink = deployment.sink;
+    let deployed_at = deployment.provider.get_block_number().await.unwrap();
+
+    SupplyToken::new(deployment.token.address(), deployment.provider.clone())
+        .transfer(sink, tokens(50))
+        .send()
+        .await
+        .unwrap()
+        .watch()
+        .await
+        .unwrap();
+
+    let stuck_at = |block| {
+        let provider = StuckAt {
+            provider: deployment.provider.clone(),
+            block,
+        };
+        BlockchainTokenSupplyProvider::new(BlockchainClient::new(Arc::new(provider), TIMEOUT))
+    };
+
+    // The balance from before the transfer, not the latest.
+    let snapshot = stuck_at(deployed_at)
+        .fetch_snapshot(&deployment.token, &[sink])
+        .await
+        .unwrap();
+    assert_eq!(snapshot.block_number, deployed_at);
+    assert_eq!(snapshot.balances, vec![(sink, tokens(100_000))]);
+
+    // The total never changes once deployed, so read it at a block before the
+    // token existed: only a read at the latest block could succeed.
+    let result = stuck_at(0).fetch_snapshot(&deployment.token, &[]).await;
+    assert!(
+        matches!(result, Err(SupplyError::Upstream(_))),
+        "{result:?}"
+    );
 }
 
 #[tokio::test]

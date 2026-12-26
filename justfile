@@ -153,3 +153,33 @@ compose-check:
 [group("deploy")]
 smoke:
     curl -fsS --retry 30 --retry-max-time 60 --retry-all-errors localhost:3000/v1/circulating | grep -x '{"result":"900000.000000000000000000"}'
+
+# Checks the running stack loaded its alerts, dashboard, and logs.
+[group("deploy")]
+observability-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # check <what> <url> <jq filter that must hold>, retried for a minute.
+    check() {
+        for _ in $(seq 30); do
+            if curl -fsS "$2" 2>/dev/null | jq -e "$3" >/dev/null 2>&1; then
+                echo "ok: $1"
+                return
+            fi
+            sleep 2
+        done
+        echo "failed: $1 ($2)" >&2
+        exit 1
+    }
+    alerts=$(grep -c -- '- alert:' deploy/observability/alerts.yml)
+    prometheus=http://localhost:9091/api/v1
+    grafana=http://localhost:3001/api
+    check "Prometheus scrapes the API" "$prometheus/query?query=up" \
+        '.data.result | any(.metric.job == "coingecko-supply" and .value[1] == "1")'
+    check "Prometheus loaded $alerts alerts" "$prometheus/rules" \
+        "[.data.groups[].rules[]] | length == $alerts and all(.health == \"ok\")"
+    check "Grafana loaded the dashboard" "$grafana/dashboards/uid/coingecko-supply" \
+        '.dashboard.panels | length > 0'
+    check "Loki has the API's logs, through Grafana" \
+        "$grafana/datasources/proxy/uid/loki/loki/api/v1/label/service/values" \
+        '.data | index("api") != null'

@@ -59,11 +59,14 @@ pub fn install_metrics(histograms: &[(&str, &[f64])]) -> Result<PrometheusHandle
     builder.install_recorder()
 }
 
-/// Runs the Prometheus exporter's upkeep in the background, until `shutdown`
-/// is cancelled.
+/// Calls `upkeep`, the Prometheus exporter's, in the background every five
+/// seconds, until `shutdown` is cancelled.
+///
+/// It takes a function because the exporter's upkeep only frees memory, which a
+/// test cannot see.
 #[must_use]
 pub fn spawn_metrics_upkeep(
-    handle: PrometheusHandle,
+    upkeep: impl Fn() + Send + 'static,
     shutdown: CancellationToken,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
@@ -71,7 +74,7 @@ pub fn spawn_metrics_upkeep(
         loop {
             tokio::select! {
                 () = shutdown.cancelled() => break,
-                _ = ticker.tick() => handle.run_upkeep(),
+                _ = ticker.tick() => upkeep(),
             }
         }
     })
@@ -79,15 +82,30 @@ pub fn spawn_metrics_upkeep(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
     use super::*;
 
     #[tokio::test(start_paused = true)]
     async fn metrics_upkeep_runs_until_shutdown() {
-        let handle = PrometheusBuilder::new().build_recorder().handle();
+        let calls = Arc::new(AtomicU32::new(0));
+        let counter = Arc::clone(&calls);
         let shutdown = CancellationToken::new();
-        let upkeep = spawn_metrics_upkeep(handle, shutdown.clone());
+        let upkeep = spawn_metrics_upkeep(
+            move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+            },
+            shutdown.clone(),
+        );
 
-        tokio::time::sleep(UPKEEP_INTERVAL * 3).await;
+        // Half an interval past the third, so no tick is due at the check.
+        tokio::time::sleep(UPKEEP_INTERVAL * 7 / 2).await;
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            4,
+            "at once, then each interval"
+        );
         assert!(!upkeep.is_finished());
 
         shutdown.cancel();

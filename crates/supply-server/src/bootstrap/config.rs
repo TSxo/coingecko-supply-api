@@ -38,7 +38,8 @@ pub struct Config {
     /// Blockchain connection configuration.
     pub blockchain: BlockchainConfig,
 
-    /// The sources to exclude from circulating supply.
+    /// The sources to exclude from circulating supply. `base.toml` leaves it
+    /// out, so an environment that does not set it fails to load.
     pub excluded_sources: Vec<SourceConfig>,
 }
 
@@ -180,24 +181,52 @@ mod tests {
 
     use super::*;
 
+    fn repository_configuration() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../configuration")
+    }
+
     /// Loads the repository's own configuration for `environment`.
     fn load(environment: Environment) -> Result<Config> {
-        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../configuration");
-        Config::load_from(&directory, environment)
+        Config::load_from(&repository_configuration(), environment)
     }
 
     #[test]
-    fn every_environment_loads_and_validates() {
-        for environment in [
-            Environment::Local,
-            Environment::Staging,
-            Environment::Production,
-        ] {
-            let config =
-                load(environment).unwrap_or_else(|e| panic!("{}: {e:#}", environment.as_str()));
+    fn the_local_environment_loads_and_validates() {
+        let config = load(Environment::Local).unwrap();
 
-            assert_eq!(config.excluded_sources.len(), 1, "{}", environment.as_str());
-        }
+        assert_eq!(config.excluded_sources.len(), 1);
+    }
+
+    /// Loads the repository's `base.toml` under a production file that holds
+    /// `overrides`, whatever `production.toml` itself says.
+    fn load_production_with(overrides: &str) -> Result<Config> {
+        let directory = std::env::temp_dir().join(format!("supply-config-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::copy(
+            repository_configuration().join("base.toml"),
+            directory.join("base.toml"),
+        )
+        .unwrap();
+        std::fs::write(directory.join("production.toml"), overrides).unwrap();
+
+        let config = Config::load_from(&directory, Environment::Production);
+        std::fs::remove_dir_all(&directory).unwrap();
+        config
+    }
+
+    // Falling back to the Anvil sink would publish a real token's total supply
+    // as its circulating supply.
+    #[test]
+    fn an_environment_must_set_its_own_excluded_sources() {
+        let error = load_production_with("").unwrap_err();
+        assert!(
+            format!("{error:#}").contains("excluded_sources"),
+            "{error:#}"
+        );
+
+        let config = load_production_with("excluded_sources = []").unwrap();
+        assert!(config.excluded_sources.is_empty());
+        assert_eq!(config.worker.update_interval, 1200, "inherited from base");
     }
 
     /// A setting's name, and a change that sets it to a value that cannot work.
@@ -231,13 +260,8 @@ mod tests {
     #[test]
     fn an_environment_file_overrides_the_base() {
         let local = load(Environment::Local).unwrap();
-        let production = load(Environment::Production).unwrap();
 
-        assert_eq!(local.worker.update_interval, 60);
-        assert_eq!(production.worker.update_interval, 1200);
-        assert_eq!(
-            local.server.port, production.server.port,
-            "inherited from base"
-        );
+        assert_eq!(local.worker.update_interval, 60, "1200 in base");
+        assert_eq!(local.server.port, 3000, "inherited from base");
     }
 }

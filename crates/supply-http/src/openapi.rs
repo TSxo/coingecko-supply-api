@@ -4,7 +4,6 @@
 use axum::Json;
 use utoipa::OpenApi;
 
-use super::dto::{ErrorBody, SupplyResponse};
 use super::route::{health, supply};
 
 /// The OpenAPI document, built from the handlers' `#[utoipa::path]` attributes.
@@ -21,7 +20,6 @@ use super::route::{health, supply};
         health::livez,
         health::readyz,
     ),
-    components(schemas(SupplyResponse, ErrorBody)),
     tags(
         (name = "supply", description = "Token supply, for CoinGecko"),
         (name = "health", description = "Probes for orchestrators"),

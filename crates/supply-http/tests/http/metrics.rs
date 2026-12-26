@@ -2,11 +2,12 @@
 
 use std::sync::LazyLock;
 
-use axum::http::StatusCode;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
 use metrics_exporter_prometheus::{Matcher, PrometheusBuilder, PrometheusHandle};
 use supply_http::{HTTP_REQUEST_DURATION_BUCKETS, HTTP_REQUEST_DURATION_SECONDS};
 
-use crate::common::{get, ready};
+use crate::common::{get, ready, send};
 
 /// The process-wide recorder, installed once for this test binary, with the
 /// latency buckets the binary also uses.
@@ -56,6 +57,30 @@ async fn requests_are_counted_by_method_route_and_status() {
         &output,
         r#"http_request_duration_seconds_bucket{method="GET",route="/v1/circulating",status="200",le="0.005"}"#,
     );
+}
+
+#[tokio::test]
+async fn made_up_methods_share_one_label_value() {
+    let handle = METRICS.clone();
+
+    for method in ["MADEUP1", "MADEUP2"] {
+        let request = Request::builder()
+            .method(method)
+            .uri("/livez")
+            .body(Body::empty())
+            .unwrap();
+
+        let response = send(ready(), request).await;
+        assert_eq!(response.status, StatusCode::METHOD_NOT_ALLOWED);
+    }
+
+    let output = handle.render();
+
+    assert_contains(
+        &output,
+        r#"http_requests_total{method="other",route="/livez",status="405"} 2"#,
+    );
+    assert!(!output.contains("MADEUP"), "{output}");
 }
 
 #[tokio::test]

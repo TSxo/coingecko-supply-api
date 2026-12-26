@@ -47,7 +47,7 @@
           "supply"
         ],
         "summary": "The current circulating supply",
-        "description": "Responds `503 Service Unavailable` until the first refresh has succeeded.\nAfter that it serves the last good value, even if later refreshes fail.\n\n# Errors\n\nReturns an [`ApiError`] when no supply is available or it cannot be read\nor formatted; the error becomes a JSON response with its status code.",
+        "description": "Responds `503 Service Unavailable` until the first refresh has succeeded.\nAfter that it serves the last good value, even if later refreshes fail.",
         "operationId": "circulating_supply",
         "responses": {
           "200": {
@@ -103,7 +103,7 @@
           "supply"
         ],
         "summary": "The current total supply",
-        "description": "Responds `503 Service Unavailable` until the first refresh has succeeded.\nAfter that it serves the last good value, even if later refreshes fail.\n\n# Errors\n\nReturns an [`ApiError`] when no supply is available or it cannot be read\nor formatted; the error becomes a JSON response with its status code.",
+        "description": "Responds `503 Service Unavailable` until the first refresh has succeeded.\nAfter that it serves the last good value, even if later refreshes fail.",
         "operationId": "total_supply",
         "responses": {
           "200": {

@@ -1,4 +1,9 @@
-# Local development: the base settings, with more frequent refreshes.
+# Local development: the base settings, with more frequent refreshes and the
+# Anvil test sink excluded.
 
 [worker]
 update_interval = 60
+
+[[excluded_sources]]
+name = "Sink"
+address = "0x5FbDB2315678afecb367f032d93F642f64180aa3"

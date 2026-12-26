@@ -1,3 +1,11 @@
-# Staging: the base settings read the local Anvil test contracts. Set the
-# token, chain, RPC, and excluded sources for a real deployment here or with
-# APP_ environment variables.
+# Staging: the base settings read the local Anvil test contracts. Set your
+# token, chain, and RPC here or with APP_ environment variables.
+#
+# excluded_sources must be set here, and the service does not start without it.
+# List every address whose balance is not circulating:
+#
+#   [[excluded_sources]]
+#   name = "Treasury"
+#   address = "0x..."
+#
+# or, if the whole supply circulates, `excluded_sources = []`.
