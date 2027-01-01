@@ -51,7 +51,7 @@ services:
 
   prometheus:
     profiles: [observability]
-    image: prom/prometheus:v3.16.0
+    image: prom/prometheus:v3.17.0
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.retention.time=7d
@@ -75,7 +75,7 @@ services:
   # and pushes them to Loki.
   alloy:
     profiles: [observability]
-    image: grafana/alloy:v1.22.0
+    image: grafana/alloy:v1.23.0
     command:
       - run
       - /etc/alloy/config.alloy
